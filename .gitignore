@@ -1,0 +1,8 @@
+*.pgm
+*.ppm
+image
+image_parallel
+image2
+image_parallel2
+image3
+image_parallel3
