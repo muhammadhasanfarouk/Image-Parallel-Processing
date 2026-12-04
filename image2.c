@@ -168,8 +168,8 @@ void displayRGB(int rows, int cols, RGB (*arr)[cols])
 int main(int argc, char **argv)
 {
 
-    int rows = 10000, cols = 10000;
-    time_t start, end;
+    int rows = 20000, cols = 20000;
+    struct timespec start, end;
 
     int (*image1)[cols] = malloc(rows * sizeof(*image1));
     int (*image2)[cols] = malloc(rows * sizeof(*image2));
@@ -187,16 +187,17 @@ int main(int argc, char **argv)
     initializeImage(rows, cols, image3);
     initializeImageRGB(rows, cols, RGBImage1);
 
-    start = time(NULL);
+    clock_gettime(CLOCK_MONOTONIC, &start);
     blend(rows, cols, image1, image2, image3, alpha);
     increaseBrightnes(rows, cols, image3);
 
     increaseBrightnesRGB(rows, cols, RGBImage1);
     RGBtoGrey(rows, cols, RGBImage1, gray);
 
-    end = time(NULL);
-    printf("Elapsed: %.3f ms\n", difftime(end, start) * 1000.0);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    double elapsed = (end.tv_sec - start.tv_sec) * 1000.0 + (end.tv_nsec - start.tv_nsec) / 1000000.0;
 
+    printf("Elapsed: %.3f ms\n", elapsed);
     // displayMatrix(rows, cols, image3);
     // displayRGB(rows, cols, RGBImage1);
     // displayMatrixFloat(rows, cols, gray);

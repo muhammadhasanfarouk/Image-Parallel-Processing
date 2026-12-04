@@ -1,0 +1,26 @@
+# Sequential C
+gcc -O3 -march=native -Wall -Wextra image.c image_utils.c -o image
+
+# Run
+time ./image
+
+# Parallel MPI + OpenMP
+mpicc -O3 -march=native -Wall -Wextra -fopenmp image_parallel.c image_utils.c -o image_parallel
+
+# Run
+time OMP_NUM_THREADS=6 mpirun -np 8 ./image_parallel
+
+# Benchmark sequential (5 runs)
+for i in {1..5}; do
+    echo "Sequential Run $i"
+    time ./image
+done
+
+# Benchmark MPI + OpenMP (5 runs per configuration)
+
+for t in 2 4 6 8 10; do
+    for i in {1..5}; do
+        echo "MPI: 8 processes × $t threads | Run $i"
+        time env OMP_NUM_THREADS=$t mpirun -np 8 ./image_parallel
+    done
+done
