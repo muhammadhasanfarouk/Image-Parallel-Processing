@@ -302,3 +302,83 @@ void saveGray(int rows, int cols, float (*image)[cols],
 
     fclose(file);
 }
+
+
+/* Save RGB image as binary PPM (P6) - 1D array. */
+void saveRGB(int rows, int cols, RGB *image, const char *filename)
+{
+    FILE *file = fopen(filename, "wb");
+
+    if (!file)
+    {
+        perror(filename);
+        return;
+    }
+
+    fprintf(file, "P6\n%d %d\n255\n", cols, rows);
+
+    for (int i = 0; i < rows * cols; i++)
+    {
+        unsigned char pixel[3] = {
+            clampPixel(image[i].r),
+            clampPixel(image[i].g),
+            clampPixel(image[i].b)
+        };
+
+        fwrite(pixel, 1, 3, file);
+    }
+
+    fclose(file);
+}
+
+/* Save integer grayscale image as binary PGM (P5) - 1D array. */
+void saveGrayInt(int rows, int cols, int *image, const char *filename)
+{
+    FILE *file = fopen(filename, "wb");
+
+    if (!file)
+    {
+        perror(filename);
+        return;
+    }
+
+    fprintf(file, "P5\n%d %d\n255\n", cols, rows);
+
+    for (int i = 0; i < rows * cols; i++)
+    {
+        unsigned char pixel = clampPixel(image[i]);
+        fwrite(&pixel, 1, 1, file);
+    }
+
+    fclose(file);
+}
+
+/* Save floating-point grayscale image as binary PGM (P5) - 1D array. */
+void saveGray(int rows, int cols, float *image, const char *filename)
+{
+    FILE *file = fopen(filename, "wb");
+
+    if (!file)
+    {
+        perror(filename);
+        return;
+    }
+
+    fprintf(file, "P5\n%d %d\n255\n", cols, rows);
+
+    for (int i = 0; i < rows * cols; i++)
+    {
+        float value = image[i];
+
+        if (value < 0.0f)
+            value = 0.0f;
+
+        if (value > 255.0f)
+            value = 255.0f;
+
+        unsigned char pixel = (unsigned char)(value + 0.5f);
+        fwrite(&pixel, 1, 1, file);
+    }
+
+    fclose(file);
+}
