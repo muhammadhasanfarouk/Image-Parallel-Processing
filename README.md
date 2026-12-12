@@ -1,24 +1,26 @@
-# Image Processing: Sequential vs. MPI + OpenMP
+# Image Processing: Sequential vs. MPI + OpenMP + CUDA
 
 ## Overview
 
-This project explores parallel image processing using **MPI** and **OpenMP**, comparing execution performance against a sequential implementation.
+This project explores parallel image processing using **MPI**, **OpenMP**, and **CUDA**, comparing their execution performance against a sequential implementation.
 
-It also investigates how **loop traversal order** affects performance and memory access patterns.
+It also investigates how **loop traversal order** affects performance and memory access patterns, as well as how different CUDA memory mechanisms influence GPU kernel performance.
 
-The project evaluates both the actual image-processing computation and the system CPU time consumed during complete program execution.
+The project evaluates computation time and system CPU time. CUDA measurements additionally distinguish between GPU kernel execution time and total application runtime.
 
 ## Project Structure
 
 ```text
 Image-Parallel-Processing/
-├── image.c                 # Sequential implementation
-├── image_parallel.c       # MPI + OpenMP implementation
-├── image2.c                # Sequential, reversed loop order
-├── image_parallel2.c      # MPI + OpenMP, reversed loop order
-├── image_utils.c           # Image processing utilities
+├── image.c                  # Sequential implementation
+├── image_parallel.c        # MPI + OpenMP implementation
+├── image2.c                 # Sequential, reversed loop order
+├── image_parallel2.c       # MPI + OpenMP, reversed loop order
+├── image_parallel_cuda.cu  # CUDA Version 1
+├── image_parallel_cuda2.cu # CUDA Version 2
+├── image_utils.c            # Image processing utilities
 ├── image_utils.h
-└── image_types.h           # RGB pixel structure
+└── image_types.h            # RGB pixel structure
 ```
 
 ## Compilation
@@ -47,31 +49,47 @@ mpicc -O3 -march=native -Wall -Wextra -fopenmp \
     image_parallel2.c image_utils.c -o image_parallel2
 ```
 
+Compile the CUDA implementations:
+
+```bash
+gcc -O3 -c image_utils.c -o image_utils.o
+
+nvcc -O3 image_parallel_cuda.cu image_utils.o \
+    -o image_parallel_cuda
+
+nvcc -O3 image_parallel_cuda2.cu image_utils.o \
+    -o image_parallel_cuda2
+```
+
 ## Benchmarking Methodology
 
-Each configuration was executed five times. Two different timing measurements were collected to evaluate computational performance and system resource consumption.
+Each configuration was executed five times where possible.
+
+Three different timing measurements are relevant:
 
 ### 1. Internal elapsed/execution time
 
-These measurements evaluate the actual image-processing computation.
-
 **Sequential implementation**
 
-The sequential program uses `clock_gettime(CLOCK_MONOTONIC)` to measure the elapsed time of the image-processing computation.
+Uses `clock_gettime(CLOCK_MONOTONIC)` to measure the elapsed time of the image-processing computation.
 
 **MPI + OpenMP implementation**
 
-The parallel program uses `MPI_Wtime()` to measure the computation time on each MPI rank. The individual elapsed times are combined using `MPI_Reduce()` with `MPI_MAX`, selecting the maximum elapsed time across all ranks.
+Uses `MPI_Wtime()` to measure computation time on each MPI rank. The individual elapsed times are combined using `MPI_Reduce()` with `MPI_MAX`, selecting the maximum elapsed time across all ranks.
 
-This represents the completion time of the slowest rank and accounts for differences in how long individual ranks take to finish their assigned work.
+This represents the completion time of the slowest rank.
 
-All benchmark execution-time tables, averages, medians, and speedup calculations use these internal measurements.
+**CUDA implementations**
 
-### 2. System CPU time (`sys`)
+CUDA events measure the elapsed time of the GPU kernels. This does not represent complete application runtime, which also includes memory allocation, data transfers, texture creation, and other setup operations.
 
-The external Linux `time` command was also used to collect system CPU time.
+### 2. Linux `time` measurements
 
-The `sys` metric represents the accumulated CPU time spent executing kernel code during program execution.
+The external Linux `time` command provides three measurements:
+
+- **real:** Wall-clock time from program start to completion.
+- **user:** CPU time spent executing user-space code.
+- **sys:** CPU time spent executing kernel code on behalf of the process.
 
 For example:
 
@@ -79,341 +97,605 @@ For example:
 time ./image
 ```
 
-And for MPI + OpenMP:
+For MPI + OpenMP:
 
 ```bash
 time env OMP_NUM_THREADS=4 mpirun -np 8 ./image_parallel
 ```
 
-Only the `sys` metric is included in the system timing results below.
+For CUDA:
 
-Unlike internal elapsed/execution time, `sys` measures system CPU time rather than the wall-clock duration of the image-processing computation. For MPI executions, it can accumulate across processes.
+```bash
+time ./image_parallel_cuda
+```
 
-**Important:** System CPU time is presented separately and is not used to calculate the image-processing speedup.
+The `real` value measures the complete application runtime, whereas `user` and `sys` measure CPU time.
 
-### Repeated measurements
+For MPI, CPU times can accumulate across processes. Therefore, `sys` is not the same as elapsed computation time and should not be used to calculate parallel speedup.
 
-Each configuration was executed five times.
+### 3. CUDA application runtime
 
-For internal execution time, both average and median values are reported, with the median used as the primary comparison metric because it is less sensitive to occasional outliers.
+The CUDA event timing interval measures GPU kernel execution. Linux `real` measures the complete application runtime, including CPU-side preparation, memory allocation, data transfers, and other overhead.
 
-For system CPU time, all five individual measurements are reported.
+These measurements are presented separately and should not be directly compared as equivalent quantities.
 
-### MPI and OpenMP configuration
+---
 
-The parallel implementation uses 8 MPI processes with different OpenMP thread counts.
+## CPU and MPI + OpenMP Results
 
-- **MPI rank:** An independent process participating in the MPI computation.
-- **OpenMP thread:** A thread created within an MPI process to execute work concurrently.
-- **Total OpenMP threads:** MPI ranks multiplied by OpenMP threads per rank.
+### Original loop order
 
-| MPI ranks | OpenMP threads per rank | Total OpenMP threads |
-|---:|---:|---:|
-| 8 | 2 | 16 |
-| 8 | 4 | 32 |
-| 8 | 6 | 48 |
-| 8 | 8 | 64 |
-| 8 | 10 | 80 |
+The following measurements compare sequential execution against MPI + OpenMP using eight MPI processes and different OpenMP thread counts.
 
-For example, `8 MPI ranks × 4 OpenMP threads` means 8 independent MPI processes, each using 4 OpenMP threads, for 32 OpenMP threads in total.
+All values are in milliseconds.
 
-These values represent requested execution threads, not physical CPU cores. Actual CPU placement depends on process and thread affinity and runtime configuration.
+| Image size | Configuration | Average (ms) | Median (ms) |
+|---|---|---:|---:|
+| 1K × 1K | Sequential | 13.620 | 13.674 |
+| 1K × 1K | MPI 8 × 2 | 3.408 | 3.152 |
+| 1K × 1K | MPI 8 × 4 | 2.427 | 2.432 |
+| 1K × 1K | MPI 8 × 6 | 3.459 | 2.789 |
+| 1K × 1K | MPI 8 × 8 | 3.384 | 3.225 |
+| 1K × 1K | MPI 8 × 10 | 4.929 | 4.835 |
+| 10K × 10K | Sequential | 619.632 | 475.168 |
+| 10K × 10K | MPI 8 × 2 | 226.864 | 223.029 |
+| 10K × 10K | MPI 8 × 4 | 204.698 | 202.526 |
+| 10K × 10K | MPI 8 × 6 | 214.686 | 215.680 |
+| 10K × 10K | MPI 8 × 8 | 216.079 | 217.939 |
+| 10K × 10K | MPI 8 × 10 | 217.883 | 214.743 |
+| 20K × 20K | Sequential | 1743.667 | 1742.417 |
+| 20K × 20K | MPI 8 × 2 | 767.800 | 767.660 |
+| 20K × 20K | MPI 8 × 4 | 770.819 | 769.175 |
+| 20K × 20K | MPI 8 × 6 | 799.872 | 768.599 |
+| 20K × 20K | MPI 8 × 8 | 769.780 | 770.003 |
+| 20K × 20K | MPI 8 × 10 | 810.874 | 771.144 |
 
-## Results
+The first sequential run at 10K is an outlier, explaining the difference between the average and median.
 
-### 1. Original loop order
+### Reversed loop order
+
+The loop traversal order was reversed to investigate how memory access patterns affect performance.
+
+| Image size | Configuration | Average (ms) | Median (ms) |
+|---|---|---:|---:|
+| 20K × 20K | Sequential | 3976.190 | 3983.262 |
+| 20K × 20K | MPI 8 × 2 | 2178.742 | 2193.993 |
+| 20K × 20K | MPI 8 × 4 | 2123.408 | 2136.186 |
+| 20K × 20K | MPI 8 × 6 | 2022.512 | 2019.599 |
+| 20K × 20K | MPI 8 × 8 | 2045.043 | 1995.982 |
+| 20K × 20K | MPI 8 × 10 | 1956.354 | 1960.781 |
+
+### Loop-order observations
+
+For the 20K sequential implementation:
+
+- Original loop order: approximately 1742 ms median.
+- Reversed loop order: approximately 3983 ms median.
+
+This illustrates the importance of memory access patterns. Accessing memory in an order that matches the underlying row-major layout generally improves spatial locality and cache utilization.
+
+---
+
+## CUDA Implementations
+
+Two CUDA implementations were developed to investigate different GPU memory-access strategies.
+
+### CUDA Version 1 — Baseline
+
+Version 1 uses conventional global-memory accesses.
+
+Its characteristics include:
+
+- Input and output arrays allocated using `cudaMalloc`.
+- Data transferred using `cudaMemcpy`.
+- Kernel parameters used to pass values such as `alpha`.
+- RGB-to-grayscale coefficients declared inside the kernel.
+- Blur operations read neighboring pixels directly from global memory.
+- No explicitly declared shared memory.
+- No texture objects.
+- No explicitly declared constant memory.
+
+The implementation provides a baseline for evaluating the effect of additional CUDA memory mechanisms.
+
+### CUDA Version 2 — Texture, Constant, and Shared Memory
+
+Version 2 introduces texture memory, constant memory, and shared memory.
+
+**Texture memory**
+
+Texture objects are used for read-only input data in:
+
+- Image blending.
+- Brightness adjustment.
+- RGB brightness adjustment.
+- RGB-to-grayscale conversion.
+
+The texture objects use point filtering and clamp addressing.
+
+Texture memory provides a specialized read-only access path with texture caching. It is not a separate physical memory pool; the texture objects use CUDA arrays as their backing storage.
+
+**Constant memory**
+
+The RGB-to-grayscale coefficients and alpha value are stored in constant memory:
+
+```cpp
+__constant__ float M[3];
+__constant__ float d_alpha;
+```
+
+**Shared memory**
+
+Shared memory is used in the blur kernel:
+
+```cpp
+#define TILE_SIZE 16
+
+__shared__ int tile[TILE_SIZE + 2][TILE_SIZE + 2];
+```
+
+Each block processes a 16 × 16 tile. The additional two rows and columns provide the halo required for the 3 × 3 blur neighborhood.
+
+The tile therefore contains 18 × 18 = 324 integer elements.
+
+Threads cooperatively load the tile and its halo into shared memory, synchronize using `__syncthreads()`, and then perform the blur using shared-memory accesses rather than repeatedly reading neighboring pixels from global memory.
+
+**Important:** Shared memory is used only by the blur kernel. Texture memory and constant memory are used by the other relevant kernels.
+
+---
+
+## CUDA Kernel Execution Time
+
+All timings below are GPU kernel execution times measured using CUDA events, in milliseconds.
+
+### Version 1 — Baseline
 
 #### 1K × 1K
 
-| Configuration | Average (ms) | Median (ms) |
-|---|---:|---:|
-| Sequential | 13.620 | 13.674 |
-| MPI 8 × 2 | 3.408 | 3.152 |
-| MPI 8 × 4 | 2.427 | 2.432 |
-| MPI 8 × 6 | 3.459 | 2.789 |
-| MPI 8 × 8 | 3.384 | 3.225 |
-| MPI 8 × 10 | 4.929 | 4.835 |
+| Run | Kernel time (ms) |
+|---|---:|
+| 1 | 16.4634 |
+| 2 | 0.2913 |
+| 3 | 0.2693 |
+| 4 | 0.2313 |
+| 5 | 0.2714 |
+| **Average** | **3.5073** |
+| **Median** | **0.2704** |
+
+The first run is a significant outlier. The median is more representative of the repeated warm runs.
 
 #### 10K × 10K
 
-| Configuration | Average (ms) | Median (ms) |
-|---|---:|---:|
-| Sequential | 619.632 | 475.168 |
-| MPI 8 × 2 | 226.864 | 223.029 |
-| MPI 8 × 4 | 204.698 | 202.526 |
-| MPI 8 × 6 | 214.686 | 215.680 |
-| MPI 8 × 8 | 216.079 | 217.939 |
-| MPI 8 × 10 | 217.883 | 214.743 |
+| Run | Kernel time (ms) |
+|---|---:|
+| 1 | 16.2839 |
+| 2 | 16.4428 |
+| 3 | 16.2419 |
+| 4 | 16.2475 |
+| 5 | 16.2555 |
+| **Average** | **16.2943** |
+| **Median** | **16.2555** |
 
-The first sequential run was a significant outlier, so the median is more representative here.
+#### 15K × 15K
+
+| Run | Kernel time (ms) |
+|---|---:|
+| 1 | 36.4082 |
+| 2 | 36.5227 |
+| 3 | 36.5431 |
+| 4 | 36.7385 |
+| 5 | 36.4049 |
+| **Average** | **36.5235** |
+| **Median** | **36.5227** |
+
+#### 17K × 17K
+
+| Run | Kernel time (ms) |
+|---|---:|
+| 1 | 46.7346 |
+| 2 | 46.7457 |
+| 3 | 46.9194 |
+| 4 | 46.7432 |
+| 5 | 46.8061 |
+| **Average** | **46.7898** |
+| **Median** | **46.7457** |
 
 #### 20K × 20K
 
-| Configuration | Average (ms) | Median (ms) |
-|---|---:|---:|
-| Sequential | 1743.667 | 1742.417 |
-| MPI 8 × 2 | 767.800 | 767.660 |
-| MPI 8 × 4 | 770.819 | 769.175 |
-| MPI 8 × 6 | 799.872 | 768.599 |
-| MPI 8 × 8 | 769.780 | 770.003 |
-| MPI 8 × 10 | 810.874 | 771.144 |
+The reported kernel execution time was `0.0000 ms` across completed runs, despite application runtimes of approximately 67–77 seconds.
 
-### 2. Reversed loop order
+These kernel measurements are invalid and must not be interpreted as zero execution time.
 
-The following results were collected for the 20K × 20K image.
+The application runtime records are included in the CUDA application timing section below.
 
-| Configuration | Average (ms) | Median (ms) |
-|---|---:|---:|
-| Sequential | 3976.190 | 3983.262 |
-| MPI 8 × 2 | 2178.742 | 2193.993 |
-| MPI 8 × 4 | 2123.408 | 2136.186 |
-| MPI 8 × 6 | 2022.512 | 2019.599 |
-| MPI 8 × 8 | 2045.043 | 1995.982 |
-| MPI 8 × 10 | 1956.354 | 1960.781 |
+---
 
-## System CPU Time Results (`sys`)
-
-The following measurements were collected using the Linux `time` command.
-
-Values are in **seconds** and represent system CPU time (`sys`) only. Each configuration was executed five times.
-
-### 1. Original loop order
+### Version 2 — Texture, Constant, and Shared Memory
 
 #### 1K × 1K
 
-| Configuration | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 |
-|---|---:|---:|---:|---:|---:|
-| Sequential | 0.071 | 0.072 | 0.066 | 0.073 | 0.068 |
-| MPI 8 × 2 | 11.853 | 9.480 | 9.757 | 9.571 | 9.798 |
-| MPI 8 × 4 | 9.576 | 9.345 | 11.414 | 9.371 | 9.480 |
-| MPI 8 × 6 | 9.668 | 9.845 | 9.351 | 9.526 | 9.835 |
-| MPI 8 × 8 | 11.546 | 9.554 | 9.457 | 9.622 | 9.668 |
-| MPI 8 × 10 | 9.686 | 9.674 | 9.771 | 11.865 | 9.077 |
+| Run | Kernel time (ms) |
+|---|---:|
+| 1 | 0.2160 |
+| 2 | 0.2173 |
+| 3 | 0.2123 |
+| 4 | 0.2117 |
+| 5 | 0.2193 |
+| **Average** | **0.2153** |
+| **Median** | **0.2160** |
 
 #### 10K × 10K
 
-| Configuration | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 |
-|---|---:|---:|---:|---:|---:|
-| Sequential | 4.881 | 2.196 | 2.162 | 2.234 | 2.328 |
-| MPI 8 × 2 | 23.234 | 22.438 | 22.876 | 23.793 | 22.179 |
-| MPI 8 × 4 | 22.901 | 22.926 | 23.467 | 14.875 | 23.980 |
-| MPI 8 × 6 | 23.249 | 24.484 | 24.321 | 24.147 | 23.343 |
-| MPI 8 × 8 | 23.685 | 22.396 | 24.311 | 21.906 | 24.025 |
-| MPI 8 × 10 | 24.571 | 24.536 | 21.956 | 22.290 | 21.976 |
+| Run | Kernel time (ms) |
+|---|---:|
+| 1 | 18.4984 |
+| 2 | 18.4823 |
+| 3 | 18.5004 |
+| 4 | 18.5005 |
+| 5 | 18.5009 |
+| **Average** | **18.4965** |
+| **Median** | **18.4984** |
+
+#### 15K × 15K
+
+| Run | Kernel time (ms) |
+|---|---:|
+| 1 | 41.5697 |
+| 2 | 41.5699 |
+| 3 | 41.5319 |
+| 4 | 41.5324 |
+| 5 | 41.5114 |
+| **Average** | **41.5431** |
+| **Median** | **41.5324** |
+
+#### 17K × 17K
+
+| Run | Kernel time (ms) |
+|---|---:|
+| 1 | 31.5277 |
+| 2 | 31.1714 |
+| 3 | 31.5426 |
+| 4 | 31.5389 |
+| 5 | 31.5327 |
+| **Average** | **31.4627** |
+| **Median** | **31.5327** |
 
 #### 20K × 20K
 
-| Configuration | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 |
-|---|---:|---:|---:|---:|---:|
-| Sequential | 12.824 | 7.963 | 8.084 | 8.274 | 8.314 |
-| MPI 8 × 2 | 55.493 | 53.509 | 52.935 | 53.206 | 52.782 |
-| MPI 8 × 4 | 52.972 | 53.000 | 53.217 | 52.535 | 51.095 |
-| MPI 8 × 6 | 52.865 | 52.596 | 51.311 | 52.376 | 52.419 |
-| MPI 8 × 8 | 52.823 | 52.045 | 52.096 | 52.755 | 52.309 |
-| MPI 8 × 10 | 49.690 | 51.144 | 52.765 | 51.633 | 53.323 |
+| Run | Kernel time (ms) |
+|---|---:|
+| 1 | 43.1734 |
+| 2 | 43.2069 |
+| 3 | 43.1732 |
+| 4 | 43.1754 |
+| 5 | 43.4661 |
+| **Average** | **43.2390** |
+| **Median** | **43.1754** |
 
-### 2. Reversed loop order
+---
 
-The following system CPU time measurements were collected for the 20K × 20K image.
+## Version 1 vs. Version 2 — Kernel Performance Comparison
 
-| Configuration | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 |
-|---|---:|---:|---:|---:|---:|
-| Sequential | 12.805 | 7.923 | 8.184 | 8.086 | 7.929 |
-| MPI 8 × 2 | 38.379 | 38.276 | 37.904 | 38.106 | 38.293 |
-| MPI 8 × 4 | 38.138 | 38.225 | 38.373 | 38.388 | 38.297 |
-| MPI 8 × 6 | 38.334 | 38.034 | 38.577 | 38.098 | 38.605 |
-| MPI 8 × 8 | 38.324 | 37.948 | 38.209 | 37.607 | 38.029 |
-| MPI 8 × 10 | 38.216 | 38.158 | 37.997 | 37.812 | 38.041 |
+The speedup ratio is:
 
-## Comparison View
+`Speedup = Version 1 median / Version 2 median`
 
-All comparisons in this section use **median image-processing execution times**, measured internally using `clock_gettime()` for sequential execution and `MPI_Wtime()` with `MPI_MAX` reduction for parallel execution.
+The percentage difference is:
 
-### Sequential vs. parallel
+`Percentage difference = ((Version 1 time - Version 2 time) / Version 1 time) × 100`
 
-This comparison identifies the best-performing parallel configuration for each image size.
+Interpretation:
 
-| Image size | Sequential (ms) | Best parallel (ms) | Configuration | Speedup |
-|---|---:|---:|---|---:|
-| 1K × 1K | 13.674 | 2.432 | 8 MPI × 4 OpenMP | 5.62× |
-| 10K × 10K | 475.168 | 202.526 | 8 MPI × 4 OpenMP | 2.35× |
-| 20K × 20K | 1742.417 | 767.660 | 8 MPI × 2 OpenMP | 2.27× |
+- A speedup greater than 1 means Version 2 is faster.
+- A speedup below 1 means Version 2 is slower.
+- A positive percentage means Version 2 is faster.
+- A negative percentage means Version 2 is slower.
 
-Speedup is calculated as:
+| Image size | Version 1 median (ms) | Version 2 median (ms) | Speedup (V1 / V2) | Difference |
+|---|---:|---:|---:|---:|
+| 1K × 1K | 0.2704 | 0.2160 | 1.252× | **20.1% faster** |
+| 10K × 10K | 16.2555 | 18.4984 | 0.879× | **13.8% slower** |
+| 15K × 15K | 36.5227 | 41.5324 | 0.879× | **13.7% slower** |
+| 17K × 17K | 46.7457 | 31.5327 | 1.482× | **32.5% faster** |
+| 20K × 20K | Invalid timing | 43.1754 | — | Cannot compare |
 
-\[
-\text{Speedup} =
-\frac{\text{Sequential processing time}}
-{\text{Parallel processing time}}
-\]
+### Performance observations
 
-### Original vs. reversed loop order
+- At 1K × 1K, Version 2 is approximately 20.1% faster.
+- At 10K × 10K, Version 2 is approximately 13.8% slower.
+- At 15K × 15K, Version 2 is approximately 13.7% slower.
+- At 17K × 17K, Version 2 is approximately 32.5% faster.
+- At 20K × 20K, Version 1's event timing is invalid, so no reliable speedup can be calculated.
 
-Comparison using median execution times for the 20K × 20K image:
+These results show that Version 2 does not consistently outperform Version 1. The effect of the memory optimizations depends on image size and workload.
 
-| Configuration | Original (ms) | Reversed (ms) | Reversed slowdown |
+Shared memory is only used in the blur kernel, while texture memory is used for read-only input access in the other relevant kernels. Therefore, the overall results reflect the combined behavior of multiple kernels rather than the performance of one memory mechanism alone.
+
+---
+
+## CUDA Application Runtime and System CPU Time
+
+The following tables contain the external Linux `time` measurements for each CUDA run.
+
+All values are in seconds.
+
+- `real`: complete application wall-clock runtime.
+- `user`: accumulated user-space CPU time.
+- `sys`: accumulated system CPU time.
+
+### Version 1 — Baseline
+
+#### 1K × 1K
+
+| Run | real (s) | user (s) | sys (s) |
 |---|---:|---:|---:|
-| Sequential | 1742.417 | 3983.262 | 2.29× |
-| MPI 8 × 2 | 767.660 | 2193.993 | 2.86× |
-| MPI 8 × 4 | 769.175 | 2136.186 | 2.78× |
-| MPI 8 × 6 | 768.599 | 2019.599 | 2.63× |
-| MPI 8 × 8 | 770.003 | 1995.982 | 2.59× |
-| MPI 8 × 10 | 771.144 | 1960.781 | 2.54× |
+| 1 | 2.858 | 0.099 | 2.417 |
+| 2 | 0.489 | 0.112 | 0.262 |
+| 3 | 0.494 | 0.095 | 0.254 |
+| 4 | 0.465 | 0.106 | 0.250 |
+| 5 | 0.475 | 0.090 | 0.261 |
 
-The reversed traversal is considerably slower in both implementations. This is consistent with poorer memory locality: traversing a row-major matrix in an unfavorable order can result in less efficient cache utilization.
+#### 10K × 10K
 
-## Key Observations
+| Run | real (s) | user (s) | sys (s) |
+|---|---:|---:|---:|
+| 1 | 15.775 | 8.458 | 6.875 |
+| 2 | 14.490 | 8.854 | 5.409 |
+| 3 | 14.624 | 8.933 | 5.449 |
+| 4 | 15.811 | 9.574 | 5.930 |
+| 5 | 15.356 | 9.249 | 5.835 |
 
-1. **Parallelization improves execution time:** All tested parallel configurations outperform the sequential implementation in these experiments.
-2. **The best thread count depends on the workload:** Four OpenMP threads per MPI rank performed best for the 1K and 10K original-loop tests, while two threads per rank performed best for the 20K original-loop test.
-3. **More threads do not guarantee better performance:** Increasing the number of OpenMP threads beyond two or four provides little benefit in the larger original-loop experiment.
-4. **Loop order has a substantial impact:** At 20K × 20K, reversed traversal is approximately 2.29× slower sequentially and 2.54–2.86× slower in the tested parallel configurations.
-5. **Memory locality matters:** The results demonstrate that the order in which matrix elements are accessed can have a significant effect on performance.
-6. **Thread oversubscription affects scaling:** Configurations requesting 32–80 OpenMP threads exceed the machine's 16 logical CPUs. Scheduling overhead and resource contention may contribute to diminishing returns.
-7. **System CPU time differs from computation time:** The `sys` measurements include accumulated kernel CPU time and should not be interpreted as wall-clock execution time or used directly to calculate image-processing speedup.
+#### 15K × 15K
+
+| Run | real (s) | user (s) | sys (s) |
+|---|---:|---:|---:|
+| 1 | 32.053 | 18.587 | 12.848 |
+| 2 | 34.066 | 18.733 | 13.506 |
+| 3 | 31.327 | 18.940 | 11.985 |
+| 4 | 32.900 | 19.859 | 12.445 |
+| 5 | 34.915 | 19.161 | 13.874 |
+
+#### 17K × 17K
+
+| Run | real (s) | user (s) | sys (s) |
+|---|---:|---:|---:|
+| 1 | 47.424 | 26.840 | 18.254 |
+| 2 | 47.789 | 26.732 | 18.770 |
+| 3 | 45.988 | 27.111 | 17.104 |
+| 4 | 51.117 | 28.969 | 19.648 |
+| 5 | 49.348 | 29.301 | 18.233 |
+
+#### 20K × 20K
+
+| Run | real (s) | user (s) | sys (s) |
+|---|---:|---:|---:|
+| 1 | 67.341 | 41.256 | 22.601 |
+| 2 | 70.616 | 42.502 | 24.946 |
+| 3 | 71.704 | 43.657 | 25.422 |
+| 4 | 77.311 | 46.769 | 26.977 |
+| 5 | 76.807 | 46.044 | 27.107 |
+
+The 20K application runs completed, but the corresponding CUDA event measurements were reported as `0.0000 ms`. These event timings are invalid and are not used in the kernel comparison.
+
+### Version 2 — Texture, Constant, and Shared Memory
+
+#### 1K × 1K
+
+| Run | real (s) | user (s) | sys (s) |
+|---|---:|---:|---:|
+| 1 | 3.428 | 0.095 | 2.922 |
+| 2 | 0.467 | 0.088 | 0.247 |
+| 3 | 0.436 | 0.089 | 0.248 |
+| 4 | 0.456 | 0.095 | 0.249 |
+| 5 | 0.443 | 0.090 | 0.256 |
+
+#### 10K × 10K
+
+| Run | real (s) | user (s) | sys (s) |
+|---|---:|---:|---:|
+| 1 | 14.073 | 7.740 | 6.185 |
+| 2 | 12.236 | 7.392 | 4.557 |
+| 3 | 12.534 | 7.644 | 4.648 |
+| 4 | 12.442 | 7.720 | 4.561 |
+| 5 | 12.465 | 7.741 | 4.605 |
+
+#### 15K × 15K
+
+| Run | real (s) | user (s) | sys (s) |
+|---|---:|---:|---:|
+| 1 | 28.837 | 16.822 | 11.411 |
+| 2 | 27.237 | 16.555 | 10.157 |
+| 3 | 27.067 | 16.655 | 10.029 |
+| 4 | 27.137 | 16.783 | 10.020 |
+| 5 | 27.168 | 16.777 | 10.094 |
+
+#### 17K × 17K
+
+| Run | real (s) | user (s) | sys (s) |
+|---|---:|---:|---:|
+| 1 | 35.270 | 20.764 | 14.071 |
+| 2 | 33.756 | 20.866 | 12.475 |
+| 3 | 34.529 | 21.255 | 12.817 |
+| 4 | 33.914 | 21.107 | 12.549 |
+| 5 | 33.964 | 21.201 | 12.521 |
+
+#### 20K × 20K
+
+| Run | real (s) | user (s) | sys (s) |
+|---|---:|---:|---:|
+| 1 | 48.004 | 28.690 | 18.847 |
+| 2 | 48.191 | 28.873 | 18.999 |
+| 3 | 46.788 | 28.904 | 17.544 |
+| 4 | 46.805 | 29.047 | 17.407 |
+| 5 | 46.703 | 29.180 | 17.346 |
+
+### Application runtime observations
+
+The application runtime includes more than kernel execution. It also includes host-side work, memory allocation, and memory transfers.
+
+The `sys` values show that a substantial portion of CPU time is spent in system calls and kernel-side operations during these runs. However, `sys` time is not GPU execution time and should not be interpreted as such.
+
+The first 1K run in each version is substantially slower than subsequent runs. This is consistent with initialization and first-run overhead, so warm runs should be considered separately when evaluating application runtime.
+
+---
+
+## CPU, MPI, and CUDA Comparison
+
+The CPU/MPI and CUDA measurements use different timing mechanisms and should be compared carefully.
+
+- Sequential CPU time measures the elapsed time of the computation.
+- MPI + OpenMP time measures the maximum elapsed time across MPI ranks.
+- CUDA event time measures GPU kernel execution.
+- Linux `real` time measures the entire application runtime.
+- Linux `user` and `sys` measure CPU time, not GPU execution time.
+
+For a fair end-to-end comparison, use application wall-clock runtime for all implementations, with the same input data and equivalent processing operations.
+
+CUDA event measurements are useful for studying GPU kernel performance independently of host-side overhead.
+
+---
 
 ## System Specifications
 
-### Hardware
-
 | Component | Specification |
 |---|---|
-| CPU | AMD Ryzen 9 5900HX with Radeon Graphics |
-| CPU architecture | x86_64 |
-| Physical cores | 8 |
-| Logical CPUs | 16 |
-| Maximum reported CPU frequency | 4.89 GHz |
-| CPU frequency boost | Enabled |
-| L1 data cache | 256 KiB total |
-| L1 instruction cache | 256 KiB total |
-| L2 cache | 4 MiB total |
-| L3 cache | 16 MiB |
-| NUMA nodes | 1 |
-| System memory visible to Linux | 62 GiB |
+| CPU | AMD Ryzen 9 5900HX |
+| CPU cores / threads | 8 cores / 16 threads |
+| System RAM | 62 GiB |
 | Swap | 8 GiB zram |
-| Discrete GPU | NVIDIA GeForce RTX 3080 Laptop GPU |
+| GPU | NVIDIA GeForce RTX 3080 Laptop GPU |
 | GPU memory | 16 GiB |
-| Integrated GPU | AMD Radeon Vega Graphics |
-| Storage | Intel 1 TB NVMe SSD + Crucial 1 TB NVMe SSD |
-
-### Software
-
-| Component | Specification |
-|---|---|
 | Operating system | Fedora Linux 44 |
-| Kernel | Linux 7.2.11-200.fc44.x86_64 |
-| GCC | 16.2.1 |
-| MPI implementation | Open MPI 5.0.9 |
-| NVIDIA driver | 615.78.08 |
-| CUDA user-mode driver | 13.4 |
-| Parallelization | MPI + OpenMP |
-| Compiler optimization | `-O3 -march=native` |
+| Compiler | GCC 16.2.1 |
+| MPI | Open MPI 5.0.9 |
 
-## CPU Performance Benchmark
+## CPU Performance — Sysbench
 
-To establish a general CPU performance reference, `sysbench` was used with one thread and all 16 logical CPUs.
-
-### Sysbench CPU results
+The CPU was also evaluated using Sysbench to get a general indication of CPU performance.
 
 | Configuration | Events per second |
 |---|---:|
 | 1 thread | 4,811.27 |
 | 16 threads | 39,069.51 |
 
-The 16-thread configuration achieved approximately **8.12×** the throughput of the single-thread configuration.
+The multi-threaded result demonstrates the additional throughput available when using the CPU's hardware threads. Sysbench is a general CPU benchmark and does not directly predict image-processing performance.
 
-Parallel efficiency relative to ideal 16× scaling:
+---
 
-\[
-\text{Efficiency} =
-\frac{8.12}{16}\times 100
-\approx 50.8\%
-\]
+## Benchmark Commands
 
-These measurements are a general CPU benchmark using prime-number calculations. They are not a direct measurement of image-processing performance or memory bandwidth.
-
-## Hardware Inspection Commands
-
-The following commands can be used to reproduce the hardware and software inventory.
+### Sequential
 
 ```bash
-# Operating system
-cat /etc/fedora-release
-uname -a
+for i in {1..5}; do
+    echo "Sequential Run $i"
+    time ./image
+done
+```
 
-# CPU model, topology, cache, and frequency
+### MPI + OpenMP
+
+```bash
+for threads in 2 4 6 8 10; do
+    echo "OMP_NUM_THREADS=$threads"
+
+    for i in {1..5}; do
+        time env OMP_NUM_THREADS=$threads \
+            mpirun -np 8 ./image_parallel
+    done
+done
+```
+
+### CUDA
+
+Version 1:
+
+```bash
+for i in {1..5}; do
+    echo "CUDA Version 1 Run $i"
+    time ./image_parallel_cuda
+done
+```
+
+Version 2:
+
+```bash
+for i in {1..5}; do
+    echo "CUDA Version 2 Run $i"
+    time ./image_parallel_cuda2
+done
+```
+
+## Hardware Inspection and CPU Affinity
+
+Useful commands for inspecting the system:
+
+```bash
 lscpu
-lscpu -e=CPU,CORE,SOCKET,NODE,ONLINE,MAXMHZ,MINMHZ
-
-# Memory and swap
 free -h
-swapon --show
-
-# Storage devices
-lsblk -o NAME,MODEL,SIZE,TYPE,ROTA
-
-# GPU information
-lspci | grep -Ei 'VGA|3D|Display'
 nvidia-smi
-
-# Compiler information
-gcc --version
-mpicc --version
-
-# MPI implementation
-mpirun --version
-ompi_info --version
+nvidia-smi -q
 ```
 
-## CPU Performance Benchmark Commands
-
-Install Sysbench:
+To inspect CPU affinity:
 
 ```bash
-sudo dnf install sysbench
+taskset -cp $$
 ```
 
-Single-thread benchmark:
+To run a process with a selected CPU affinity:
 
 ```bash
-sysbench cpu --threads=1 --time=30 run
+taskset -c 0-7 ./image
 ```
 
-All-logical-CPU benchmark:
+For MPI + OpenMP, CPU affinity and process binding can influence performance. Ensure the binding configuration is consistent when comparing runs.
 
-```bash
-sysbench cpu --threads="$(nproc)" --time=30 run
-```
+## Important CUDA Measurement Considerations
 
-Compare the reported events per second to assess general CPU throughput.
+The GPU has 16 GiB of VRAM. Large image sizes require substantial memory.
 
-## MPI and OpenMP Affinity Inspection
+For a 20K × 20K image:
 
-To inspect MPI process binding:
+- Pixel count: 400,000,000.
+- An integer array using 4 bytes per pixel requires approximately 1.6 GB.
+- A floating-point array using 4 bytes per pixel also requires approximately 1.6 GB.
+- An RGB structure containing three 32-bit integers requires 4.8 GB.
 
-```bash
-OMP_NUM_THREADS=4 \
-mpirun --report-bindings -np 8 ./image_parallel
-```
+Multiple input, output, and intermediate arrays can therefore consume substantial GPU memory. CUDA arrays backing texture objects also consume device memory.
 
-To display OpenMP runtime settings and thread affinity information:
+For reliable large-image measurements, CUDA API calls and kernel launches should be checked for errors. In particular:
 
-```bash
-OMP_NUM_THREADS=4 \
-OMP_DISPLAY_ENV=TRUE \
-OMP_DISPLAY_AFFINITY=TRUE \
-mpirun -np 8 ./image_parallel
-```
+- Check every `cudaMalloc` and `cudaMallocArray`.
+- Check every memory transfer.
+- Check kernel launch errors using `cudaGetLastError()`.
+- Check execution errors using `cudaDeviceSynchronize()`.
+- Check available memory using `cudaMemGetInfo()`.
 
-These commands help investigate how MPI processes and OpenMP threads are placed on available CPU resources.
+A successful application message alone does not guarantee that every CUDA allocation, transfer, and kernel completed successfully if errors are not explicitly checked.
+
+The `0.0000 ms` Version 1 results at 20K must not be interpreted as actual zero-time execution.
 
 ## Future Experiments
 
-- Benchmark additional MPI rank and OpenMP thread combinations.
-- Test different image dimensions and workloads.
-- Profile cache misses and memory bandwidth to investigate the loop-order performance difference.
-- Compare different MPI data distribution strategies.
-- Investigate MPI process and OpenMP thread affinity.
-- Measure sustained memory bandwidth using the STREAM benchmark.
-- Explore hybrid MPI + OpenMP configurations that avoid CPU oversubscription.
-- Compare performance against measured CPU and memory bandwidth capabilities.
+Potential extensions include:
+
+- Testing different CUDA block dimensions.
+- Comparing different shared-memory tile sizes.
+- Measuring each CUDA kernel independently.
+- Separating memory-transfer time from kernel execution time.
+- Comparing texture reads against ordinary global-memory reads.
+- Evaluating the effect of cache behavior and memory coalescing.
+- Testing pinned host memory and asynchronous transfers.
+- Using CUDA profiling tools to inspect memory throughput and occupancy.
+- Repeating large-image benchmarks after validating all CUDA API calls and allocations.
+- Comparing end-to-end runtime across sequential, MPI + OpenMP, and CUDA implementations.
+
+## Conclusion
+
+This project demonstrates how parallelism and memory-access patterns affect image-processing performance across CPU and GPU architectures.
+
+MPI + OpenMP provides a substantial improvement over sequential CPU execution for larger images. CUDA offers another approach by offloading computation to the GPU, but its performance depends on memory access patterns, data transfers, and kernel design.
+
+The two CUDA implementations demonstrate that adding texture, constant, and shared memory does not automatically improve every workload. Version 2 is faster for some image sizes and slower for others, making repeated measurements and workload-specific analysis important.
+
+The most useful distinction throughout the project is between **computation time**, **GPU kernel execution time**, **complete application wall-clock time (`real`)**, and **CPU time (`user` and `sys`)**. Keeping these measurements separate makes the performance comparisons more meaningful.

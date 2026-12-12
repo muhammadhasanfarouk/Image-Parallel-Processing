@@ -3,115 +3,251 @@
 #include <cuda_runtime.h>
 #include "image_utils.h"
 
-void initializeImageRGB(int rows, int cols, RGB (*image)[cols])
+
+__device__ int clampValue(int value)
 {
-    for (int i = 0; i < rows; i++)
+    return max(0, min(255, value));
+}
+
+
+__global__ void blendKernel(int rows, int cols, const int *image1, const int *image2, int *output, float alpha)
+{
+    int j = blockIdx.x * blockDim.x + threadIdx.x;
+    int i = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (i < rows && j < cols)
     {
-        for (int j = 0; j < cols; j++)
+        int idx = i * cols + j;
+
+        output[idx] = clampValue((int)(alpha * image1[idx] + (1.0f - alpha) * image2[idx]));
+    }
+}
+
+__global__ void increaseBrightnessKernel(int rows, int cols, const int *input, int *output, int amount)
+{
+    int j = blockIdx.x * blockDim.x + threadIdx.x;
+    int i = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (i < rows && j < cols)
+    {
+        int idx = i * cols + j;
+
+        output[idx] = clampValue(input[idx] + amount);
+    }
+}
+
+__global__ void increaseBrightnessRGBKernel(int rows, int cols, const RGB *input, RGB *output, int amount)
+{
+    int j = blockIdx.x * blockDim.x + threadIdx.x;
+    int i = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (i < rows && j < cols)
+    {
+        int idx = i * cols + j;
+
+        output[idx].r = clampValue(input[idx].r + amount);
+        output[idx].g = clampValue(input[idx].g + amount);
+        output[idx].b = clampValue(input[idx].b + amount);
+    }
+}
+
+__global__ void RGBtoGreyKernel(int rows, int cols, const RGB *input, float *output)
+{
+
+    int j = blockIdx.x * blockDim.x + threadIdx.x;
+    int i = blockIdx.y * blockDim.y + threadIdx.y;
+
+    float M[3] = {0.299, 0.587, 0.114};
+
+    if (i < rows && j < cols)
+    {
+        int idx = i * cols + j;
+
+        output[idx] =
+            M[0] * input[idx].r +
+            M[1] * input[idx].g +
+            M[2] * input[idx].b;
+    }
+}
+
+__global__ void blurKernel(int rows, int cols, const int *input, int *output)
+{
+    int j = blockIdx.x * blockDim.x + threadIdx.x;
+    int i = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (i < rows && j < cols)
+    {
+        int sum = 0;
+
+        for (int dy = -1; dy <= 1; dy++)
         {
-            image[i][j].r = (i + j) % 256;
-            image[i][j].g = (i * 2 + j) % 256;
-            image[i][j].b = (i + j * 2) % 256;
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                int x = max(0, min(cols - 1, j + dx));
+                int y = max(0, min(rows - 1, i + dy));
+
+                sum += input[y * cols + x];
+            }
         }
+
+        output[i * cols + j] = sum / 9;
     }
 }
 
-void initializeImage(int rows, int cols, int (*image)[cols])
+// --------------------------------------------------
+// Host initialization functions
+// --------------------------------------------------
+
+void initializeImageRGB(int rows, int cols, RGB *image)
 {
-    for (int i = 0; i < rows; i++)
+    for (int i = 0; i < rows * cols; i++)
     {
-        for (int j = 0; j < cols; j++)
-            image[i][j] = (i + j) % 256;
+        int row = i / cols;
+        int col = i % cols;
+
+        image[i].r = (row + col) % 256;
+        image[i].g = (row * 2 + col) % 256;
+        image[i].b = (row + col * 2) % 256;
     }
 }
 
-void displayMatrix(int rows, int cols, int (*arr)[cols])
+void initializeImage(int rows, int cols, int *image)
 {
-    for (int i = 0; i < rows; i++)
+    for (int i = 0; i < rows * cols; i++)
     {
-        for (int j = 0; j < cols; j++)
-        {
-            printf("%4d ", arr[i][j]);
-        }
-        printf("\n");
+        int row = i / cols;
+        int col = i % cols;
+
+        image[i] = (row + col) % 256;
     }
 }
 
-void displayMatrixFloat(int rows, int cols, float (*arr)[cols])
+
+
+int main()
 {
-    for (int i = 0; i < rows; i++)
-    {
-        for (int j = 0; j < cols; j++)
-        {
-            printf("%4d ", arr[i][j]);
-        }
-        printf("\n");
-    }
-}
+    int rows = 17000, cols = 17000;
+    size_t totalPixels = (size_t)rows * cols;
 
-void displayRGB(int rows, int cols, RGB (*arr)[cols])
-{
-    for (int i = 0; i < rows; i++)
-    {
-        for (int j = 0; j < cols; j++)
-        {
-            printf("{%3d, %3d, %3d} ",
-                   arr[i][j].r,
-                   arr[i][j].g,
-                   arr[i][j].b);
-        }
-        printf("\n");
-    }
-}
+    float alpha = 0.5f;
 
-int main(int argc, char **argv)
-{
+    // Host memory
+    int *image1 = (int *)malloc(totalPixels * sizeof(int));
+    int *image2 = (int *)malloc(totalPixels * sizeof(int));
+    int *image3 = (int *)malloc(totalPixels * sizeof(int));
+    int *blend = (int *)malloc(totalPixels * sizeof(int));
+    int *brightness = (int *)malloc(totalPixels * sizeof(int));
+    int *blur = (int *)malloc(totalPixels * sizeof(int));
 
-    int rows = 20000, cols = 20000;
-    struct timespec start, end;
-    int (*image1)[cols] = malloc(rows * sizeof(*image1));
-    int (*image2)[cols] = malloc(rows * sizeof(*image2));
-    int (*image3)[cols] = malloc(rows * sizeof(*image3));
+    float *gray = (float *)malloc(totalPixels * sizeof(float));
 
-    float (*gray)[cols] = malloc(rows * sizeof(*gray));
-
-    RGB(*RGBImage1)
-    [cols] = malloc(rows * sizeof(*RGBImage1));
-
-    float alpha = 0.5;
+    RGB *RGBImage1 = (RGB *)malloc(totalPixels * sizeof(RGB));
+    RGB *RGBBrightness = (RGB *)malloc(totalPixels * sizeof(RGB));
 
     initializeImage(rows, cols, image1);
     initializeImage(rows, cols, image2);
     initializeImage(rows, cols, image3);
     initializeImageRGB(rows, cols, RGBImage1);
 
-    int *d_image1, *d_image2, *d_image3;
+    saveRGB1D(rows, cols, RGBImage1, "original.ppm");
+
+    int *d_image1;
+    int *d_image2;
+    int *d_image3;
+    int *d_blend;
+    int *d_brightness;
+    int *d_blur;
+
     RGB *d_RGBImage1;
+    RGB *d_RGBBrightness;
+
     float *d_gray;
 
-    cudaMalloc(&d_image1, rows * cols * sizeof(int)));
+    cudaMalloc(&d_image1, totalPixels * sizeof(int));
+    cudaMalloc(&d_image2, totalPixels * sizeof(int));
+    cudaMalloc(&d_image3, totalPixels * sizeof(int));
+    cudaMalloc(&d_blend, totalPixels * sizeof(int));
+    cudaMalloc(&d_brightness, totalPixels * sizeof(int));
+    cudaMalloc(&d_blur, totalPixels * sizeof(int));
 
-    cudaMalloc(
-        &d_image2, totalPixels * sizeof(int)));
+    cudaMalloc(&d_RGBImage1, totalPixels * sizeof(RGB));
+    cudaMalloc(&d_RGBBrightness, totalPixels * sizeof(RGB));
 
-    CUDA_CHECK(cudaMalloc(
-        &d_image3, totalPixels * sizeof(int)));
+    cudaMalloc(&d_gray, totalPixels * sizeof(float));
 
-    CUDA_CHECK(cudaMalloc(
-        &d_RGBImage1, totalPixels * sizeof(RGB)));
+    cudaMemcpy(d_image1, image1, totalPixels * sizeof(int), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_image2, image2, totalPixels * sizeof(int), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_image3, image3, totalPixels * sizeof(int), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_RGBImage1, RGBImage1, totalPixels * sizeof(RGB), cudaMemcpyHostToDevice);
 
-    CUDA_CHECK(cudaMalloc(&d_gray, totalPixels * sizeof(float)));
+    dim3 threadsPerBlock(16, 16);
 
+    dim3 blocksPerGrid(
+        (cols + threadsPerBlock.x - 1) / threadsPerBlock.x,
+        (rows + threadsPerBlock.y - 1) / threadsPerBlock.y);
 
-    saveRGB(rows, cols, RGBImage1, "original.ppm");
-    saveGrayInt(rows, cols, image3, "brightness.pgm");
-    saveGray(rows, cols, gray, "grayscale.pgm");
+    cudaEvent_t start, stop;
+
+    cudaEventCreate(&start);
+    cudaEventCreate(&stop);
+
+    cudaEventRecord(start);
+
+    blendKernel<<<blocksPerGrid, threadsPerBlock>>>(rows, cols, d_image1, d_image2, d_blend, alpha);
+
+    increaseBrightnessKernel<<<blocksPerGrid, threadsPerBlock>>>(rows, cols, d_image3, d_brightness, 50);
+
+    increaseBrightnessRGBKernel<<<blocksPerGrid, threadsPerBlock>>>(rows, cols, d_RGBImage1, d_RGBBrightness, 50);
+
+    RGBtoGreyKernel<<<blocksPerGrid, threadsPerBlock>>>(rows, cols, d_RGBImage1, d_gray);
+
+    blurKernel<<<blocksPerGrid, threadsPerBlock>>>(rows, cols, d_image3, d_blur);
+
+    cudaEventRecord(stop);
+    cudaEventSynchronize(stop);
+
+    float milliseconds = 0.0f;
+
+    cudaEventElapsedTime(&milliseconds, start, stop);
+
+    printf("Total kernel execution time: %.4f ms\n", milliseconds);
+
+    cudaMemcpy(blend, d_blend, totalPixels * sizeof(int), cudaMemcpyDeviceToHost);
+    cudaMemcpy(brightness, d_brightness, totalPixels * sizeof(int), cudaMemcpyDeviceToHost);
+    cudaMemcpy(RGBBrightness, d_RGBBrightness, totalPixels * sizeof(RGB), cudaMemcpyDeviceToHost);
+    cudaMemcpy(gray, d_gray, totalPixels * sizeof(float), cudaMemcpyDeviceToHost);
+    cudaMemcpy(blur, d_blur, totalPixels * sizeof(int), cudaMemcpyDeviceToHost);
+
+    saveGrayInt1D(rows, cols, blend, "blended.pgm");
+    saveGrayInt1D(rows, cols, brightness, "brightness.pgm");
+    saveRGB1D(rows, cols, RGBBrightness, "brightness_rgb.ppm");
+    saveGray1D(rows, cols, gray, "grayscale.pgm");
+    saveGrayInt1D(rows, cols, blur, "blur.pgm");
+
+    cudaEventDestroy(start);
+    cudaEventDestroy(stop);
+
+    cudaFree(d_image1);
+    cudaFree(d_image2);
+    cudaFree(d_image3);
+    cudaFree(d_blend);
+    cudaFree(d_brightness);
+    cudaFree(d_blur);
+    cudaFree(d_RGBImage1);
+    cudaFree(d_RGBBrightness);
+    cudaFree(d_gray);
 
     free(image1);
     free(image2);
     free(image3);
-    free(RGBImage1);
+    free(blend);
+    free(brightness);
+    free(blur);
     free(gray);
+    free(RGBImage1);
+    free(RGBBrightness);
+
+    printf("CUDA image processing completed successfully.\n");
 
     return 0;
 }

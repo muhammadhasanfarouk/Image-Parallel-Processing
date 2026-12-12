@@ -17,7 +17,6 @@ for i in {1..5}; do
 done
 
 # Benchmark MPI + OpenMP (5 runs per configuration)
-
 for t in 2 4 6 8 10; do
     for i in {1..5}; do
         echo "MPI: 8 processes × $t threads | Run $i"

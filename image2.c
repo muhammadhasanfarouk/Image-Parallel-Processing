@@ -168,7 +168,7 @@ void displayRGB(int rows, int cols, RGB (*arr)[cols])
 int main(int argc, char **argv)
 {
 
-    int rows = 20000, cols = 20000;
+    int rows = 1000, cols = 1000;
     struct timespec start, end;
 
     int (*image1)[cols] = malloc(rows * sizeof(*image1));

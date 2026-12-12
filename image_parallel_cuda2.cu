@@ -1,4 +1,3 @@
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <cuda_runtime.h>
@@ -9,18 +8,13 @@
 __constant__ float M[3];
 __constant__ float d_alpha;
 
-// --------------------------------------------------
-// Device functions
-// --------------------------------------------------
 
 __device__ int clampValue(int value)
 {
     return max(0, min(255, value));
 }
 
-// --------------------------------------------------
-// CUDA kernels
-// --------------------------------------------------
+
 
 __global__ void blendKernel(int rows, int cols, cudaTextureObject_t tex1, cudaTextureObject_t tex2, int *output)
 {
@@ -213,8 +207,8 @@ cudaTextureObject_t createRGBTexture(int rows, int cols, RGB *image, cudaArray_t
 
     cudaChannelFormatDesc channelDesc = cudaCreateChannelDesc<int4>();
 
-    CUDA_CHECK(cudaMallocArray(d_RGBArray, &channelDesc, cols, rows));
-    CUDA_CHECK(cudaMemcpy2DToArray(*d_RGBArray, 0, 0, packedRGB, cols * sizeof(int4), cols * sizeof(int4), rows, cudaMemcpyHostToDevice));
+    cudaMallocArray(d_RGBArray, &channelDesc, cols, rows);
+    cudaMemcpy2DToArray(*d_RGBArray, 0, 0, packedRGB, cols * sizeof(int4), cols * sizeof(int4), rows, cudaMemcpyHostToDevice);
 
     free(packedRGB);
 
@@ -230,7 +224,7 @@ cudaTextureObject_t createRGBTexture(int rows, int cols, RGB *image, cudaArray_t
 
     cudaTextureObject_t tex;
 
-    CUDA_CHECK(cudaCreateTextureObject(&tex, &resDesc, &texDesc, nullptr));
+    cudaCreateTextureObject(&tex, &resDesc, &texDesc, nullptr);
 
     return tex;
 }
@@ -239,8 +233,8 @@ cudaTextureObject_t createIntTexture(int rows, int cols, int *image, cudaArray_t
 {
     cudaChannelFormatDesc channelDesc = cudaCreateChannelDesc<int>();
 
-    CUDA_CHECK(cudaMallocArray(d_array, &channelDesc, cols, rows));
-    CUDA_CHECK(cudaMemcpy2DToArray(*d_array, 0, 0, image, cols * sizeof(int), cols * sizeof(int), rows, cudaMemcpyHostToDevice));
+    cudaMallocArray(d_array, &channelDesc, cols, rows);
+    cudaMemcpy2DToArray(*d_array, 0, 0, image, cols * sizeof(int), cols * sizeof(int), rows, cudaMemcpyHostToDevice);
 
     cudaResourceDesc resDesc = {};
     resDesc.resType = cudaResourceTypeArray;
@@ -254,7 +248,7 @@ cudaTextureObject_t createIntTexture(int rows, int cols, int *image, cudaArray_t
 
     cudaTextureObject_t tex;
 
-    CUDA_CHECK(cudaCreateTextureObject(&tex, &resDesc, &texDesc, nullptr));
+    cudaCreateTextureObject(&tex, &resDesc, &texDesc, nullptr);
 
     return tex;
 }
@@ -265,14 +259,14 @@ cudaTextureObject_t createIntTexture(int rows, int cols, int *image, cudaArray_t
 
 int main(int argc, char **argv)
 {
-    int rows = 1000, cols = 1000;
+    int rows = 20000, cols = 20000;
     int totalPixels = rows * cols;
 
     float hostM[3] = {0.299f, 0.587f, 0.114f};
     float alpha = 0.5f;
 
-    CUDA_CHECK(cudaMemcpyToSymbol(M, hostM, sizeof(hostM)));
-    CUDA_CHECK(cudaMemcpyToSymbol(d_alpha, &alpha, sizeof(float)));
+    cudaMemcpyToSymbol(M, hostM, sizeof(hostM));
+    cudaMemcpyToSymbol(d_alpha, &alpha, sizeof(float));
 
     // Host allocations
     int *image1 = (int *)malloc(totalPixels * sizeof(int));
@@ -297,19 +291,19 @@ int main(int argc, char **argv)
     initializeImageRGB(rows, cols, RGBImage1);
 
     // Save original RGB image
-    saveRGB(rows, cols, RGBImage1, "original.ppm");
+    saveRGB1D(rows, cols, RGBImage1, "original.ppm");
 
     // Device output allocations
     int *d_image1, *d_image2, *d_blurInput, *d_blur;
     RGB *d_RGBImage1;
     float *d_gray;
 
-    CUDA_CHECK(cudaMalloc(&d_image1, totalPixels * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_image2, totalPixels * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_blurInput, totalPixels * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_blur, totalPixels * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_RGBImage1, totalPixels * sizeof(RGB)));
-    CUDA_CHECK(cudaMalloc(&d_gray, totalPixels * sizeof(float)));
+    cudaMalloc(&d_image1, totalPixels * sizeof(int));
+    cudaMalloc(&d_image2, totalPixels * sizeof(int));
+    cudaMalloc(&d_blurInput, totalPixels * sizeof(int));
+    cudaMalloc(&d_blur, totalPixels * sizeof(int));
+    cudaMalloc(&d_RGBImage1, totalPixels * sizeof(RGB));
+    cudaMalloc(&d_gray, totalPixels * sizeof(float));
 
     // Texture arrays and objects
     cudaArray_t d_image1Array, d_image2Array, d_image3Array, d_RGBArray;
@@ -320,11 +314,18 @@ int main(int argc, char **argv)
     cudaTextureObject_t texRGB = createRGBTexture(rows, cols, RGBImage1, &d_RGBArray);
 
     // Copy blur input to device global memory
-    CUDA_CHECK(cudaMemcpy(d_blurInput, image3, totalPixels * sizeof(int), cudaMemcpyHostToDevice));
+    cudaMemcpy(d_blurInput, image3, totalPixels * sizeof(int), cudaMemcpyHostToDevice);
+
+    cudaEvent_t start, stop;
+
+    cudaEventCreate(&start);
+    cudaEventCreate(&stop);
 
     // 2D grid configuration
     dim3 threads(16, 16);
     dim3 blocks((cols + threads.x - 1) / threads.x, (rows + threads.y - 1) / threads.y);
+
+    cudaEventRecord(start);
 
     // Launch kernels
     blendKernel<<<blocks, threads>>>(rows, cols, texImage1, texImage2, d_image1);
@@ -333,15 +334,24 @@ int main(int argc, char **argv)
     RGBtoGreyKernel<<<blocks, threads>>>(rows, cols, texRGB, d_gray);
     blurKernel<<<blocks, threads>>>(rows, cols, d_blurInput, d_blur);
 
-    CUDA_CHECK(cudaGetLastError());
-    CUDA_CHECK(cudaDeviceSynchronize());
+    cudaEventRecord(stop);
+    cudaEventSynchronize(stop);
+
+    cudaGetLastError();
+    cudaDeviceSynchronize();
+
+    float milliseconds = 0.0f;
+
+    cudaEventElapsedTime(&milliseconds, start, stop);
+
+    printf("Total kernel execution time: %.4f ms\n", milliseconds);
 
     // Copy results back to host
-    CUDA_CHECK(cudaMemcpy(image1, d_image1, totalPixels * sizeof(int), cudaMemcpyDeviceToHost));
-    CUDA_CHECK(cudaMemcpy(image2, d_image2, totalPixels * sizeof(int), cudaMemcpyDeviceToHost));
-    CUDA_CHECK(cudaMemcpy(RGBImage1, d_RGBImage1, totalPixels * sizeof(RGB), cudaMemcpyDeviceToHost));
-    CUDA_CHECK(cudaMemcpy(gray, d_gray, totalPixels * sizeof(float), cudaMemcpyDeviceToHost));
-    CUDA_CHECK(cudaMemcpy(blur, d_blur, totalPixels * sizeof(int), cudaMemcpyDeviceToHost));
+    cudaMemcpy(image1, d_image1, totalPixels * sizeof(int), cudaMemcpyDeviceToHost);
+    cudaMemcpy(image2, d_image2, totalPixels * sizeof(int), cudaMemcpyDeviceToHost);
+    cudaMemcpy(RGBImage1, d_RGBImage1, totalPixels * sizeof(RGB), cudaMemcpyDeviceToHost);
+    cudaMemcpy(gray, d_gray, totalPixels * sizeof(float), cudaMemcpyDeviceToHost);
+    cudaMemcpy(blur, d_blur, totalPixels * sizeof(int), cudaMemcpyDeviceToHost);
 
     // Save results
     saveGrayInt1D(rows, cols, image1, "blended.pgm");
@@ -351,24 +361,24 @@ int main(int argc, char **argv)
     saveGrayInt1D(rows, cols, blur, "blur.pgm");
 
     // Destroy texture objects
-    CUDA_CHECK(cudaDestroyTextureObject(texImage1));
-    CUDA_CHECK(cudaDestroyTextureObject(texImage2));
-    CUDA_CHECK(cudaDestroyTextureObject(texImage3));
-    CUDA_CHECK(cudaDestroyTextureObject(texRGB));
+    cudaDestroyTextureObject(texImage1);
+    cudaDestroyTextureObject(texImage2);
+    cudaDestroyTextureObject(texImage3);
+    cudaDestroyTextureObject(texRGB);
 
     // Free CUDA arrays
-    CUDA_CHECK(cudaFreeArray(d_image1Array));
-    CUDA_CHECK(cudaFreeArray(d_image2Array));
-    CUDA_CHECK(cudaFreeArray(d_image3Array));
-    CUDA_CHECK(cudaFreeArray(d_RGBArray));
+    cudaFreeArray(d_image1Array);
+    cudaFreeArray(d_image2Array);
+    cudaFreeArray(d_image3Array);
+    cudaFreeArray(d_RGBArray);
 
     // Free device memory
-    CUDA_CHECK(cudaFree(d_image1));
-    CUDA_CHECK(cudaFree(d_image2));
-    CUDA_CHECK(cudaFree(d_blurInput));
-    CUDA_CHECK(cudaFree(d_blur));
-    CUDA_CHECK(cudaFree(d_RGBImage1));
-    CUDA_CHECK(cudaFree(d_gray));
+    cudaFree(d_image1);
+    cudaFree(d_image2);
+    cudaFree(d_blurInput);
+    cudaFree(d_blur);
+    cudaFree(d_RGBImage1);
+    cudaFree(d_gray);
 
     // Free host memory
     free(image1);

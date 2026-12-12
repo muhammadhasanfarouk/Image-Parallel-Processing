@@ -7,3 +7,5 @@ image_parallel2
 image3
 image_parallel3
 Image_parallel_mpi_cuda_A.cu
+image_parallel_cuda2
+image_parallel_cuda

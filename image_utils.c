@@ -3,43 +3,49 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+
 #include "image_utils.h"
 
-/* Read one PNM header token, skipping whitespace and comments. */
-static int readToken(FILE *file, char *token, int maxLength)
+/* =========================
+   Helper functions
+   ========================= */
+
+static int readToken(FILE *file, char *buffer, int maxLength)
 {
-    int ch;
+    int c;
     int i = 0;
-
-    while ((ch = fgetc(file)) != EOF)
-    {
-        if (isspace((unsigned char)ch))
-            continue;
-
-        if (ch == '#')
-        {
-            while ((ch = fgetc(file)) != EOF && ch != '\n')
-                ;
-            continue;
-        }
-
-        break;
-    }
-
-    if (ch == EOF)
-        return 0;
 
     do
     {
+        c = fgetc(file);
+
+        if (c == '#')
+        {
+            while (c != '\n' && c != EOF)
+                c = fgetc(file);
+        }
+    }
+    while (isspace(c));
+
+    if (c == EOF)
+        return 0;
+
+    while (c != EOF && !isspace(c) && c != '#')
+    {
         if (i < maxLength - 1)
-            token[i++] = (char)ch;
+            buffer[i++] = (char)c;
 
-        ch = fgetc(file);
+        c = fgetc(file);
+    }
 
-    } while (ch != EOF && !isspace((unsigned char)ch));
+    buffer[i] = '\0';
 
-    /* Treat CRLF as one header line ending. */
-    if (ch == '\r')
+    if (c == '#')
+    {
+        while (c != '\n' && c != EOF)
+            c = fgetc(file);
+    }
+    else if (c == '\r')
     {
         int next = fgetc(file);
 
@@ -47,180 +53,250 @@ static int readToken(FILE *file, char *token, int maxLength)
             ungetc(next, file);
     }
 
-    token[i] = '\0';
     return 1;
 }
 
-static int readPNMHeader(FILE *file, const char *format,
-                         int *rows, int *cols)
+static int readPNMHeader(
+    const char *filename,
+    int *rows,
+    int *cols,
+    int expectedType)
 {
+    FILE *file = fopen(filename, "rb");
+
+    if (!file)
+        return 0;
+
     char token[64];
-
-    if (!readToken(file, token, sizeof(token)) ||
-        strcmp(token, format) != 0)
-        return 0;
+    int width, height, maxValue;
 
     if (!readToken(file, token, sizeof(token)))
-        return 0;
+        goto error;
 
-    *cols = atoi(token);
+    if (expectedType == 5 && strcmp(token, "P5") != 0)
+        goto error;
+
+    if (expectedType == 6 && strcmp(token, "P6") != 0)
+        goto error;
 
     if (!readToken(file, token, sizeof(token)))
-        return 0;
+        goto error;
 
-    *rows = atoi(token);
+    width = atoi(token);
 
     if (!readToken(file, token, sizeof(token)))
-        return 0;
+        goto error;
 
-    int maxValue = atoi(token);
+    height = atoi(token);
 
-    return *rows > 0 && *cols > 0 && maxValue == 255;
-}
+    if (!readToken(file, token, sizeof(token)))
+        goto error;
 
-/* Read PGM image header. */
-int readPGMHeader(const char *filename, int *rows, int *cols)
-{
-    FILE *file = fopen(filename, "rb");
+    maxValue = atoi(token);
 
-    if (!file)
-        return 0;
+    if (width <= 0 || height <= 0 || maxValue <= 0 || maxValue > 255)
+        goto error;
 
-    int result = readPNMHeader(file, "P5", rows, cols);
+    *cols = width;
+    *rows = height;
 
-    fclose(file);
-    return result;
-}
-
-/* Read PPM image header. */
-int readPPMHeader(const char *filename, int *rows, int *cols)
-{
-    FILE *file = fopen(filename, "rb");
-
-    if (!file)
-        return 0;
-
-    int result = readPNMHeader(file, "P6", rows, cols);
-
-    fclose(file);
-    return result;
-}
-
-/* Load grayscale PGM image. */
-int loadPGM(const char *filename, int rows, int cols,
-            int (*image)[cols])
-{
-    FILE *file = fopen(filename, "rb");
-
-    if (!file)
-        return 0;
-
-    int fileRows, fileCols;
-
-    if (!readPNMHeader(file, "P5", &fileRows, &fileCols) ||
-        fileRows != rows || fileCols != cols)
-    {
-        fclose(file);
-        return 0;
-    }
-
-    unsigned char *buffer = malloc((size_t)cols);
-
-    if (!buffer)
-    {
-        fclose(file);
-        return 0;
-    }
-
-    for (int i = 0; i < rows; i++)
-    {
-        if (fread(buffer, 1, (size_t)cols, file) != (size_t)cols)
-        {
-            free(buffer);
-            fclose(file);
-            return 0;
-        }
-
-        for (int j = 0; j < cols; j++)
-            image[i][j] = buffer[j];
-    }
-
-    free(buffer);
     fclose(file);
     return 1;
-}
 
-/* Load RGB PPM image. */
-int loadPPM(const char *filename, int rows, int cols,
-            RGB (*image)[cols])
-{
-    FILE *file = fopen(filename, "rb");
-
-    if (!file)
-        return 0;
-
-    int fileRows, fileCols;
-
-    if (!readPNMHeader(file, "P6", &fileRows, &fileCols) ||
-        fileRows != rows || fileCols != cols)
-    {
-        fclose(file);
-        return 0;
-    }
-
-    unsigned char *buffer = malloc(3 * (size_t)cols);
-
-    if (!buffer)
-    {
-        fclose(file);
-        return 0;
-    }
-
-    for (int i = 0; i < rows; i++)
-    {
-        if (fread(buffer, 3, (size_t)cols, file) != (size_t)cols)
-        {
-            free(buffer);
-            fclose(file);
-            return 0;
-        }
-
-        for (int j = 0; j < cols; j++)
-        {
-            image[i][j].r = buffer[3 * j];
-            image[i][j].g = buffer[3 * j + 1];
-            image[i][j].b = buffer[3 * j + 2];
-        }
-    }
-
-    free(buffer);
+error:
     fclose(file);
-    return 1;
+    return 0;
 }
 
-/* Clamp an integer pixel value to the valid 8-bit range. */
 static unsigned char clampPixel(int value)
 {
     if (value < 0)
-        return 0;
+        value = 0;
 
     if (value > 255)
-        return 255;
+        value = 255;
 
     return (unsigned char)value;
 }
 
-/* Save RGB image as binary PPM (P6). */
-void saveRGB(int rows, int cols, RGB (*image)[cols],
-             const char *filename)
+/* =========================
+   Header reading
+   ========================= */
+
+int readPGMHeader(const char *filename, int *rows, int *cols)
+{
+    return readPNMHeader(filename, rows, cols, 5);
+}
+
+int readPPMHeader(const char *filename, int *rows, int *cols)
+{
+    return readPNMHeader(filename, rows, cols, 6);
+}
+
+/* =========================
+   Loading 2D images (CPU)
+   ========================= */
+
+#ifndef __CUDACC__
+
+int loadPGM(
+    const char *filename,
+    int rows,
+    int cols,
+    int (*image)[cols])
+{
+    FILE *file = fopen(filename, "rb");
+
+    if (!file)
+        return 0;
+
+    char token[64];
+
+    if (!readToken(file, token, sizeof(token)) ||
+        strcmp(token, "P5") != 0)
+    {
+        fclose(file);
+        return 0;
+    }
+
+    if (!readToken(file, token, sizeof(token)))
+    {
+        fclose(file);
+        return 0;
+    }
+
+    int width = atoi(token);
+
+    if (!readToken(file, token, sizeof(token)))
+    {
+        fclose(file);
+        return 0;
+    }
+
+    int height = atoi(token);
+
+    if (!readToken(file, token, sizeof(token)))
+    {
+        fclose(file);
+        return 0;
+    }
+
+    int maxValue = atoi(token);
+
+    if (width != cols || height != rows || maxValue <= 0 || maxValue > 255)
+    {
+        fclose(file);
+        return 0;
+    }
+
+    for (int i = 0; i < rows; i++)
+    {
+        for (int j = 0; j < cols; j++)
+        {
+            int pixel = fgetc(file);
+
+            if (pixel == EOF)
+            {
+                fclose(file);
+                return 0;
+            }
+
+            image[i][j] = pixel;
+        }
+    }
+
+    fclose(file);
+    return 1;
+}
+
+int loadPPM(
+    const char *filename,
+    int rows,
+    int cols,
+    RGB (*image)[cols])
+{
+    FILE *file = fopen(filename, "rb");
+
+    if (!file)
+        return 0;
+
+    char token[64];
+
+    if (!readToken(file, token, sizeof(token)) ||
+        strcmp(token, "P6") != 0)
+    {
+        fclose(file);
+        return 0;
+    }
+
+    if (!readToken(file, token, sizeof(token)))
+    {
+        fclose(file);
+        return 0;
+    }
+
+    int width = atoi(token);
+
+    if (!readToken(file, token, sizeof(token)))
+    {
+        fclose(file);
+        return 0;
+    }
+
+    int height = atoi(token);
+
+    if (!readToken(file, token, sizeof(token)))
+    {
+        fclose(file);
+        return 0;
+    }
+
+    int maxValue = atoi(token);
+
+    if (width != cols || height != rows || maxValue <= 0 || maxValue > 255)
+    {
+        fclose(file);
+        return 0;
+    }
+
+    for (int i = 0; i < rows; i++)
+    {
+        for (int j = 0; j < cols; j++)
+        {
+            int r = fgetc(file);
+            int g = fgetc(file);
+            int b = fgetc(file);
+
+            if (r == EOF || g == EOF || b == EOF)
+            {
+                fclose(file);
+                return 0;
+            }
+
+            image[i][j].r = r;
+            image[i][j].g = g;
+            image[i][j].b = b;
+        }
+    }
+
+    fclose(file);
+    return 1;
+}
+
+/* =========================
+   Saving 2D images (CPU)
+   ========================= */
+
+void saveRGB(
+    int rows,
+    int cols,
+    RGB (*image)[cols],
+    const char *filename)
 {
     FILE *file = fopen(filename, "wb");
 
     if (!file)
-    {
-        perror(filename);
         return;
-    }
 
     fprintf(file, "P6\n%d %d\n255\n", cols, rows);
 
@@ -241,17 +317,16 @@ void saveRGB(int rows, int cols, RGB (*image)[cols],
     fclose(file);
 }
 
-/* Save integer grayscale image as binary PGM (P5). */
-void saveGrayInt(int rows, int cols, int (*image)[cols],
-                 const char *filename)
+void saveGrayInt(
+    int rows,
+    int cols,
+    int (*image)[cols],
+    const char *filename)
 {
     FILE *file = fopen(filename, "wb");
 
     if (!file)
-    {
-        perror(filename);
         return;
-    }
 
     fprintf(file, "P5\n%d %d\n255\n", cols, rows);
 
@@ -260,7 +335,6 @@ void saveGrayInt(int rows, int cols, int (*image)[cols],
         for (int j = 0; j < cols; j++)
         {
             unsigned char pixel = clampPixel(image[i][j]);
-
             fwrite(&pixel, 1, 1, file);
         }
     }
@@ -268,17 +342,16 @@ void saveGrayInt(int rows, int cols, int (*image)[cols],
     fclose(file);
 }
 
-/* Save floating-point grayscale image as binary PGM (P5). */
-void saveGray(int rows, int cols, float (*image)[cols],
-              const char *filename)
+void saveGray(
+    int rows,
+    int cols,
+    float (*image)[cols],
+    const char *filename)
 {
     FILE *file = fopen(filename, "wb");
 
     if (!file)
-    {
-        perror(filename);
         return;
-    }
 
     fprintf(file, "P5\n%d %d\n255\n", cols, rows);
 
@@ -295,7 +368,6 @@ void saveGray(int rows, int cols, float (*image)[cols],
                 value = 255.0f;
 
             unsigned char pixel = (unsigned char)(value + 0.5f);
-
             fwrite(&pixel, 1, 1, file);
         }
     }
@@ -303,17 +375,22 @@ void saveGray(int rows, int cols, float (*image)[cols],
     fclose(file);
 }
 
+#endif
 
-/* Save RGB image as binary PPM (P6) - 1D array. */
-void saveRGB(int rows, int cols, RGB *image, const char *filename)
+/* =========================
+   Saving 1D images (CUDA)
+   ========================= */
+
+void saveRGB1D(
+    int rows,
+    int cols,
+    RGB *image,
+    const char *filename)
 {
     FILE *file = fopen(filename, "wb");
 
     if (!file)
-    {
-        perror(filename);
         return;
-    }
 
     fprintf(file, "P6\n%d %d\n255\n", cols, rows);
 
@@ -331,16 +408,16 @@ void saveRGB(int rows, int cols, RGB *image, const char *filename)
     fclose(file);
 }
 
-/* Save integer grayscale image as binary PGM (P5) - 1D array. */
-void saveGrayInt(int rows, int cols, int *image, const char *filename)
+void saveGrayInt1D(
+    int rows,
+    int cols,
+    int *image,
+    const char *filename)
 {
     FILE *file = fopen(filename, "wb");
 
     if (!file)
-    {
-        perror(filename);
         return;
-    }
 
     fprintf(file, "P5\n%d %d\n255\n", cols, rows);
 
@@ -353,16 +430,16 @@ void saveGrayInt(int rows, int cols, int *image, const char *filename)
     fclose(file);
 }
 
-/* Save floating-point grayscale image as binary PGM (P5) - 1D array. */
-void saveGray(int rows, int cols, float *image, const char *filename)
+void saveGray1D(
+    int rows,
+    int cols,
+    float *image,
+    const char *filename)
 {
     FILE *file = fopen(filename, "wb");
 
     if (!file)
-    {
-        perror(filename);
         return;
-    }
 
     fprintf(file, "P5\n%d %d\n255\n", cols, rows);
 
