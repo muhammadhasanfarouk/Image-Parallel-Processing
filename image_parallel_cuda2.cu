@@ -123,6 +123,57 @@ __global__ void blurKernel(int rows, int cols, const int *input, int *output)
     }
 }
 
+
+// __global__ void sobelKernel(int rows, int cols,
+//                             const int *input, int *output)
+// {
+//     __shared__ int tile[TILE_SIZE + 2][TILE_SIZE + 2];
+
+//     int tx = threadIdx.x;
+//     int ty = threadIdx.y;
+
+//     int baseX = blockIdx.x * TILE_SIZE;
+//     int baseY = blockIdx.y * TILE_SIZE;
+
+//     int threadId = ty * TILE_SIZE + tx;
+//     int totalThreads = TILE_SIZE * TILE_SIZE;
+//     int tileSize = (TILE_SIZE + 2) * (TILE_SIZE + 2);
+
+//     // Load tile and halo into shared memory
+//     for (int k = threadId; k < tileSize; k += totalThreads)
+//     {
+//         int tileX = k % (TILE_SIZE + 2);
+//         int tileY = k / (TILE_SIZE + 2);
+
+//         int x = max(0, min(cols - 1, baseX + tileX - 1));
+//         int y = max(0, min(rows - 1, baseY + tileY - 1));
+
+//         tile[tileY][tileX] = input[y * cols + x];
+//     }
+
+//     __syncthreads();
+
+//     int x = baseX + tx;
+//     int y = baseY + ty;
+
+//     if (x < cols && y < rows)
+//     {
+//         int gx =
+//             -tile[ty][tx]     + tile[ty][tx + 2]
+//             - 2 * tile[ty+1][tx] + 2 * tile[ty+1][tx+2]
+//             - tile[ty+2][tx] + tile[ty+2][tx+2];
+
+//         int gy =
+//             -tile[ty][tx] - 2 * tile[ty][tx+1] - tile[ty][tx+2]
+//             + tile[ty+2][tx] + 2 * tile[ty+2][tx+1] + tile[ty+2][tx+2];
+
+//         int magnitude = (int)sqrtf((float)(gx * gx + gy * gy));
+
+//         output[y * cols + x] = min(255, magnitude);
+//     }
+// }
+
+
 // --------------------------------------------------
 // Host initialization functions
 // --------------------------------------------------

@@ -3,12 +3,10 @@
 #include <cuda_runtime.h>
 #include "image_utils.h"
 
-
 __device__ int clampValue(int value)
 {
     return max(0, min(255, value));
 }
-
 
 __global__ void blendKernel(int rows, int cols, const int *image1, const int *image2, int *output, float alpha)
 {
@@ -94,6 +92,45 @@ __global__ void blurKernel(int rows, int cols, const int *input, int *output)
     }
 }
 
+// __global__ void sobelKernel(int rows, int cols, const int *input, int *output)
+// {
+//     int j = blockIdx.x * blockDim.x + threadIdx.x;
+//     int i = blockIdx.y * blockDim.y + threadIdx.y;
+
+//     if (i < rows && j < cols)
+//     {
+//         // Clamp coordinates to image boundaries
+//         int left = max(0, j - 1);
+//         int right = min(cols - 1, j + 1);
+//         int top = max(0, i - 1);
+//         int bottom = min(rows - 1, i + 1);
+
+//         // Read the 3x3 neighborhood from global memory
+//         int p00 = input[top * cols + left];
+//         int p01 = input[top * cols + j];
+//         int p02 = input[top * cols + right];
+
+//         int p10 = input[i * cols + left];
+//         int p12 = input[i * cols + right];
+
+//         int p20 = input[bottom * cols + left];
+//         int p21 = input[bottom * cols + j];
+//         int p22 = input[bottom * cols + right];
+
+//         // Horizontal gradient
+//         int gx = -p00 + p02 - 2 * p10 + 2 * p12 - p20 + p22;
+
+//         // Vertical gradient
+//         int gy = -p00 - 2 * p01 - p02 + p20 + 2 * p21 + p22;
+
+//         // Gradient magnitude
+//         int magnitude = (int)sqrtf((float)(gx * gx + gy * gy));
+
+//         // Clamp result to [0, 255]
+//         output[i * cols + j] = min(255, magnitude);
+//     }
+// }
+
 // --------------------------------------------------
 // Host initialization functions
 // --------------------------------------------------
@@ -122,9 +159,7 @@ void initializeImage(int rows, int cols, int *image)
     }
 }
 
-
-
-int main()
+int main(int argc, char **argv)
 {
     int rows = 17000, cols = 17000;
     size_t totalPixels = (size_t)rows * cols;
