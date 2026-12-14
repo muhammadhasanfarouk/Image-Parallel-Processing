@@ -1,3 +1,7 @@
+#ifndef IMAGE_SIZE
+#define IMAGE_SIZE 1000
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -8,32 +12,26 @@
 // Brightness
 // --------------------------------------------------
 
-void increaseBrightnes(int rows, int cols, int (*image)[cols])
+void increaseBrightnes(int rows, int cols, int (*image)[cols], int amount)
 {
     for (int i = 0; i < rows; i++)
     {
         for (int j = 0; j < cols; j++)
         {
-            if (image[i][j] < 255)
-                image[i][j] += 1;
+            image[i][j] = (image[i][j] + amount > 255) ? 255 : image[i][j] + amount;
         }
     }
 }
 
-void increaseBrightnesRGB(int rows, int cols, RGB (*image)[cols])
+void increaseBrightnesRGB(int rows, int cols, RGB (*image)[cols], int amount)
 {
     for (int i = 0; i < rows; i++)
     {
         for (int j = 0; j < cols; j++)
         {
-            if (image[i][j].r < 255)
-                image[i][j].r += 1;
-
-            if (image[i][j].g < 255)
-                image[i][j].g += 1;
-
-            if (image[i][j].b < 255)
-                image[i][j].b += 1;
+            image[i][j].r = (image[i][j].r + amount > 255) ? 255 : image[i][j].r + amount;
+            image[i][j].g = (image[i][j].g + amount > 255) ? 255 : image[i][j].g + amount;
+            image[i][j].b = (image[i][j].b + amount > 255) ? 255 : image[i][j].b + amount;
         }
     }
 }
@@ -57,7 +55,7 @@ void blend(int rows, int cols, int (*image1)[cols], int (*image2)[cols], float a
 // RGB to Gray
 // --------------------------------------------------
 
-void RGBtoGrey(int rows, int cols, RGB (*image)[cols], float (*gray)[cols])
+void RGBtoGrey(int rows, int cols, RGB (*image)[cols], int (*gray)[cols])
 {
     float M[3] = {0.299f, 0.587f, 0.114f};
 
@@ -65,7 +63,7 @@ void RGBtoGrey(int rows, int cols, RGB (*image)[cols], float (*gray)[cols])
     {
         for (int j = 0; j < cols; j++)
         {
-            gray[i][j] = roundf(M[0] * image[i][j].r + M[1] * image[i][j].g + M[2] * image[i][j].b);
+            gray[i][j] = (int)roundf(M[0] * image[i][j].r + M[1] * image[i][j].g + M[2] * image[i][j].b);
         }
     }
 }
@@ -147,104 +145,93 @@ void initializeImage2(int rows, int cols, int (*image)[cols])
 // Main
 // --------------------------------------------------
 
-void allocateMemory(
-    int rows,
-    int cols,
-    int (**image)[cols],
-    int (**image2)[cols],
-    int (**tempImage)[cols],
-    float (**gray)[cols],
-    RGB (**RGBImage)[cols])
+typedef struct
 {
-    *image = malloc(rows * sizeof(**image));
-    *image2 = malloc(rows * sizeof(**image2));
-    *tempImage = malloc(rows * sizeof(**tempImage));
-    *gray = malloc(rows * sizeof(**gray));
-    *RGBImage = malloc(rows * sizeof(**RGBImage));
+    int rows, cols;
+    float alpha;
+    RGB *RGBImage;
+    int *grayFromRGB, *graySource, *blurImage;
+} ImageContext;
+
+void allocateMemory(ImageContext *context)
+{
+    context->RGBImage = malloc(context->rows * sizeof(RGB[context->cols]));
+    context->grayFromRGB = malloc(context->rows * sizeof(int[context->cols]));
+    context->graySource = malloc(context->rows * sizeof(int[context->cols]));
+    context->blurImage = malloc(context->rows * sizeof(int[context->cols]));
 }
 
-void initializeImages(
-    int rows,
-    int cols,
-    int (*image)[cols],
-    int (*image2)[cols],
-    RGB (*RGBImage)[cols])
+void initializeImages(ImageContext *context)
 {
-    initializeImage(rows, cols, image);
-    initializeImage2(rows, cols, image2);
-    initializeImageRGB(rows, cols, RGBImage);
+    initializeImage2(context->rows, context->cols, (int (*)[context->cols])context->graySource);
+    initializeImageRGB(context->rows, context->cols, (RGB (*)[context->cols])context->RGBImage);
 }
 
-void processImages(
-    int rows,
-    int cols,
-    int (*image)[cols],
-    int (*image2)[cols],
-    int (*tempImage)[cols],
-    float (*gray)[cols],
-    RGB (*RGBImage)[cols],
-    float alpha)
+void processImages(ImageContext *context)
 {
+    RGB (*RGBImage)[context->cols] = (RGB (*)[context->cols])context->RGBImage;
+    int (*grayFromRGB)[context->cols] = (int (*)[context->cols])context->grayFromRGB;
+    int (*graySource)[context->cols] = (int (*)[context->cols])context->graySource;
+    int (*blurImage)[context->cols] = (int (*)[context->cols])context->blurImage;
     struct timespec start, end;
     clock_gettime(CLOCK_MONOTONIC, &start);
 
-    increaseBrightnesRGB(rows, cols, RGBImage);
-    RGBtoGrey(rows, cols, RGBImage, gray);
-    increaseBrightnes(rows, cols, image);
-    blend(rows, cols, image, image2, alpha);
-    blur(rows, cols, image, tempImage);
+    increaseBrightnesRGB(context->rows, context->cols, RGBImage, 50);
+    RGBtoGrey(context->rows, context->cols, RGBImage, grayFromRGB);
+    increaseBrightnes(context->rows, context->cols, grayFromRGB, 50);
+    blend(context->rows, context->cols, graySource, grayFromRGB, context->alpha);
+    increaseBrightnes(context->rows, context->cols, graySource, 50);
+    blur(context->rows, context->cols, graySource, blurImage);
 
     clock_gettime(CLOCK_MONOTONIC, &end);
 
     double elapsed = (end.tv_sec - start.tv_sec) * 1000.0 + (end.tv_nsec - start.tv_nsec) / 1000000.0;
-
     printf("Elapsed: %.3f ms\n", elapsed);
 }
 
-void saveImages(
-    int rows,
-    int cols,
-    int (*image)[cols],
-    int (*tempImage)[cols],
-    float (*gray)[cols],
-    RGB (*RGBImage)[cols])
+void saveImages(ImageContext *context)
 {
-    saveRGB(rows, cols, RGBImage, "original.ppm");
-    saveGray(rows, cols, gray, "grayscale.pgm");
-    saveGrayInt(rows, cols, image, "blend.pgm");
-    saveGrayInt(rows, cols, tempImage, "blur.pgm");
+    char filename[128];
+
+    snprintf(filename, sizeof(filename), "image_%dx%d_rgb_brightness.ppm", context->rows, context->cols);
+    saveRGB(context->rows, context->cols, (RGB (*)[context->cols])context->RGBImage, filename);
+    snprintf(filename, sizeof(filename), "image_%dx%d_grayscale_brightness.pgm", context->rows, context->cols);
+    saveGrayInt(context->rows, context->cols, (int (*)[context->cols])context->grayFromRGB, filename);
+    snprintf(filename, sizeof(filename), "image_%dx%d_blend_brightness.pgm", context->rows, context->cols);
+    saveGrayInt(context->rows, context->cols, (int (*)[context->cols])context->graySource, filename);
+    initializeImage2(context->rows, context->cols, (int (*)[context->cols])context->graySource);
+    snprintf(filename, sizeof(filename), "image_%dx%d_second_grayscale.pgm", context->rows, context->cols);
+    saveGrayInt(context->rows, context->cols, (int (*)[context->cols])context->graySource, filename);
+    snprintf(filename, sizeof(filename), "image_%dx%d_blur.pgm", context->rows, context->cols);
+    saveGrayInt(context->rows, context->cols, (int (*)[context->cols])context->blurImage, filename);
 }
 
-void freeMemory(void *image, void *image2, void *tempImage, void *gray, void *RGBImage)
+void freeMemory(ImageContext *context)
 {
-    free(image);
-    free(image2);
-    free(tempImage);
-    free(RGBImage);
-    free(gray);
+    free(context->RGBImage);
+    free(context->grayFromRGB);
+    free(context->graySource);
+    free(context->blurImage);
 }
 
-void init(void)
+int init(void)
 {
-    int rows = 17000, cols = 17000;
-    int (*image)[cols];
-    int (*image2)[cols];
-    int (*tempImage)[cols];
-    float (*gray)[cols];
-    RGB (*RGBImage)[cols];
-    float alpha = 0.5f;
+    ImageContext context = {0};
+    context.rows = IMAGE_SIZE;
+    context.cols = IMAGE_SIZE;
+    context.alpha = 0.5f;
 
-    allocateMemory(rows, cols, &image, &image2, &tempImage, &gray, &RGBImage);
-    initializeImages(rows, cols, image, image2, RGBImage);
-    processImages(rows, cols, image, image2, tempImage, gray, RGBImage, alpha);
-    saveImages(rows, cols, image, tempImage, gray, RGBImage);
-    freeMemory(image, image2, tempImage, gray, RGBImage);
+    allocateMemory(&context);
+    initializeImages(&context);
+    processImages(&context);
+    saveImages(&context);
+    freeMemory(&context);
+    return 0;
 }
 
 int main(int argc, char **argv)
 {
     (void)argc;
     (void)argv;
-    init();
-    return 0;
+    return init();
 }

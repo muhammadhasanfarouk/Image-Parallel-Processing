@@ -60,10 +60,11 @@ static void rgbToGray(int localRows, int cols, const RGB *rgb, float *gray)
         }
 }
 
-static void blurLocal(int localRows, int cols, const int *input, int *output)
+void blurLocal(int rows, int cols,
+int (*input)[cols],int (*output)[cols])
 {
 #pragma omp parallel for schedule(static)
-    for (int localRow = 0; localRow < localRows; localRow++)
+    for (int localRow = 0; localRow < rows; localRow++)
     {
         for (int col = 0; col < cols; col++)
         {
@@ -72,21 +73,49 @@ static void blurLocal(int localRows, int cols, const int *input, int *output)
             for (int dy = -1; dy <= 1; dy++)
             {
                 int inputRow = localRow + 1 + dy;
+
                 for (int dx = -1; dx <= 1; dx++)
                 {
                     int x = col + dx;
+
+                    // Horizontal boundary handling.
                     if (x < 0)
                         x = 0;
                     else if (x >= cols)
                         x = cols - 1;
 
-                    sum += input[(size_t)inputRow * cols + x];
+                    sum += input[inputRow][x];
                 }
             }
 
-            output[(size_t)localRow * cols + col] = sum / 9;
+            output[localRow][col] = sum / 9;
         }
     }
+}
+
+void exchangeHalos(int rows, int cols, int (*image)[cols],
+                   int rank, int size)
+{
+    int prev = (rank == 0) ? MPI_PROC_NULL : rank - 1;
+    int next = (rank == size - 1) ? MPI_PROC_NULL : rank + 1;
+
+    MPI_Sendrecv(
+        image[1], cols, MPI_INT, prev, 0,
+        image[rows + 1], cols, MPI_INT, next, 0,
+        MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+
+    MPI_Sendrecv(
+        image[rows], cols, MPI_INT, next, 1,
+        image[0], cols, MPI_INT, prev, 1,
+        MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+
+    if (rank == 0)
+        for (int j = 0; j < cols; j++)
+            image[0][j] = image[1][j];
+
+    if (rank == size - 1)
+        for (int j = 0; j < cols; j++)
+            image[rows + 1][j] = image[rows][j];
 }
 
 int main(int argc, char **argv)
