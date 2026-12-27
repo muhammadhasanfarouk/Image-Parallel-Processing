@@ -1,6 +1,7 @@
 
 #!/usr/bin/env python3
 
+import argparse
 import csv
 import json
 import os
@@ -24,8 +25,17 @@ IMAGE_SIZES = [1000, 5000, 10000, 15000, 17000, 20000]
 REPETITIONS = 10
 WARMUP_RUNS = 1
 
-MPI_RANKS = [1, 2, 4, 8]
-OMP_THREADS = [1, 2, 4, 6, 8, 10]
+MPI_OMP_CONFIGS = [
+    (1, 1),
+    (1, 16),
+    (4, 2),
+    (4, 4),
+    (8, 1),
+    (8, 2),
+    (8, 4),
+    (8, 6),
+    (8, 10),
+]
 
 CC = "gcc"
 MPICC = "mpicc"
@@ -62,6 +72,22 @@ CUDA = {
     "image_parallel_cuda": "image_parallel_cuda.cu",
     "image_parallel_cuda2": "image_parallel_cuda2.cu",
 }
+
+CSV_FIELDS = [
+    "application",
+    "image_size",
+    "configuration",
+    "run",
+    "return_code",
+    "internal_timings_ms",
+    "internal_timing_labels",
+    "external_real_s",
+    "external_user_s",
+    "external_sys_s",
+    "max_rss_kb",
+    "cpu_percent",
+    "log_file",
+]
 
 # ============================================================
 # Timing parser
@@ -197,7 +223,7 @@ def run_command(command, description):
     )
 
 
-def compile_applications(size, build_dir):
+def compile_applications(size, build_dir, reuse_existing=False):
     print("\n" + "=" * 65)
     print(f"COMPILING APPLICATIONS: {size} x {size}")
     print("=" * 65)
@@ -213,6 +239,10 @@ def compile_applications(size, build_dir):
     # Sequential CPU implementations.
     for name, source in CPU_SEQUENTIAL.items():
         binary = build_dir / name
+        if reuse_existing and binary.is_file():
+            print(f"Reusing existing binary: {binary}")
+            binaries[name] = binary
+            continue
 
         command = [
             CC,
@@ -230,6 +260,10 @@ def compile_applications(size, build_dir):
     # MPI + OpenMP implementations.
     for name, source in CPU_MPI.items():
         binary = build_dir / name
+        if reuse_existing and binary.is_file():
+            print(f"Reusing existing binary: {binary}")
+            binaries[name] = binary
+            continue
 
         command = [
             MPICC,
@@ -248,21 +282,26 @@ def compile_applications(size, build_dir):
     # Compile shared C utilities once for CUDA applications.
     utils_object = build_dir / "image_utils.o"
 
-    run_command(
-        [
-            CC,
-            *common,
-            "-c",
-            "image_utils.c",
-            "-o",
-            str(utils_object),
-        ],
-        "Compiling shared CUDA utility object",
-    )
+    if not (reuse_existing and utils_object.is_file()):
+        run_command(
+            [
+                CC,
+                *common,
+                "-c",
+                "image_utils.c",
+                "-o",
+                str(utils_object),
+            ],
+            "Compiling shared CUDA utility object",
+        )
 
     # CUDA implementations.
     for name, source in CUDA.items():
         binary = build_dir / name
+        if reuse_existing and binary.is_file():
+            print(f"Reusing existing binary: {binary}")
+            binaries[name] = binary
+            continue
 
         command = [
             NVCC,
@@ -352,7 +391,7 @@ def execute_once(
 
     if not measured:
         print(f"Warm-up completed: {app} / {config_name}")
-        return
+        return False
 
     if result.returncode != 0:
         print(f"FAILED: {app}, size={size}, config={config_name}")
@@ -395,6 +434,8 @@ def execute_once(
             "No recognized internal timing found."
         )
 
+    return result.returncode == 0 and bool(internal_values)
+
 
 def benchmark_configuration(
     binary,
@@ -405,28 +446,45 @@ def benchmark_configuration(
     extra_env,
     log_dir,
     csv_writer,
+    completed_runs=None,
 ):
     env = os.environ.copy()
     env.update(extra_env)
+    key = (app, str(size), config_name)
+    completed = (
+        completed_runs.setdefault(key, set())
+        if completed_runs is not None
+        else set()
+    )
+    expected_run_numbers = set(range(1, REPETITIONS + 1))
 
-    # One warm-up run, excluded from CSV measurements.
-    for warmup in range(1, WARMUP_RUNS + 1):
-        execute_once(
-            binary,
-            app,
-            size,
-            warmup,
-            config_name,
-            command_prefix,
-            env,
-            log_dir,
-            csv_writer,
-            measured=False,
-        )
+    if completed >= expected_run_numbers:
+        print(f"Skipping completed configuration: {app} / {config_name}")
+        return
+
+    if not completed:
+        # One warm-up run, excluded from CSV measurements.
+        for warmup in range(1, WARMUP_RUNS + 1):
+            execute_once(
+                binary,
+                app,
+                size,
+                warmup,
+                config_name,
+                command_prefix,
+                env,
+                log_dir,
+                csv_writer,
+                measured=False,
+            )
 
     # Actual measured runs.
     for run_number in range(1, REPETITIONS + 1):
-        execute_once(
+        if run_number in completed:
+            print(f"Already recorded: {app} / {config_name} / run {run_number:02}")
+            continue
+
+        succeeded = execute_once(
             binary,
             app,
             size,
@@ -438,6 +496,105 @@ def benchmark_configuration(
             csv_writer,
             measured=True,
         )
+        if succeeded and completed_runs is not None:
+            completed.add(run_number)
+
+
+def expected_configurations():
+    for size in IMAGE_SIZES:
+        for app in CPU_SEQUENTIAL:
+            yield app, str(size), "sequential"
+
+        for app in CPU_MPI:
+            for ranks, threads in MPI_OMP_CONFIGS:
+                yield app, str(size), f"mpi{ranks}_omp{threads}"
+
+        for app in CUDA:
+            yield app, str(size), "cuda"
+
+
+def load_completed_runs(run_csv):
+    completed = {}
+
+    with open(run_csv, newline="") as file:
+        reader = csv.DictReader(file)
+        if reader.fieldnames != CSV_FIELDS:
+            raise ValueError(f"Unexpected benchmark CSV columns in {run_csv}")
+
+        for row in reader:
+            try:
+                run_number = int(row["run"])
+                return_code = int(row["return_code"])
+                timings = json.loads(row["internal_timings_ms"])
+            except (TypeError, ValueError):
+                continue
+
+            if (
+                return_code == 0
+                and 1 <= run_number <= REPETITIONS
+                and isinstance(timings, list)
+                and timings
+            ):
+                key = (
+                    row["application"],
+                    row["image_size"],
+                    row["configuration"],
+                )
+                completed.setdefault(key, set()).add(run_number)
+
+    return completed
+
+
+def has_all_runs(completed):
+    expected_run_numbers = set(range(1, REPETITIONS + 1))
+    return all(
+        completed.get(key, set()) >= expected_run_numbers
+        for key in expected_configurations()
+    )
+
+
+def resolve_resume_directory(requested):
+    if requested == "latest":
+        candidates = sorted(
+            (
+                path
+                for path in RESULTS_ROOT.iterdir()
+                if path.is_dir() and (path / "benchmark_runs.csv").is_file()
+            ),
+            key=lambda path: path.name,
+            reverse=True,
+        ) if RESULTS_ROOT.exists() else []
+
+        for path in candidates:
+            completed = load_completed_runs(path / "benchmark_runs.csv")
+            if not has_all_runs(completed):
+                return path, completed
+
+        raise FileNotFoundError("No incomplete benchmark results were found.")
+
+    path = Path(requested).expanduser()
+    if not path.is_absolute():
+        path = (
+            Path.cwd() / path
+            if (Path.cwd() / path).exists()
+            else RESULTS_ROOT / path
+        )
+    path = path.resolve()
+
+    try:
+        path.relative_to(RESULTS_ROOT.resolve())
+    except ValueError as error:
+        raise ValueError("Resume directory must be inside benchmark/results.") from error
+
+    run_csv = path / "benchmark_runs.csv"
+    if not run_csv.is_file():
+        raise FileNotFoundError(f"Benchmark results CSV not found: {run_csv}")
+
+    completed = load_completed_runs(run_csv)
+    if has_all_runs(completed):
+        raise ValueError(f"Benchmark results are already complete: {path}")
+
+    return path, completed
 
 
 # ============================================================
@@ -501,7 +658,17 @@ def create_summary(run_csv, summary_csv):
 # Main benchmark
 # ============================================================
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Run image-processing benchmarks.")
+    parser.add_argument(
+        "--resume",
+        nargs="?",
+        const="latest",
+        metavar="RESULTS_DIR",
+        help="resume the latest incomplete run, or the specified results directory",
+    )
+    args = parser.parse_args(argv)
+
     if not PROJECT_DIR.exists():
         print("Project directory does not exist.")
         return 1
@@ -536,16 +703,25 @@ def main():
             print(f"Required tool not found: {tool}")
             return 1
 
+    if args.resume is not None:
+        try:
+            results_dir, completed_runs = resolve_resume_directory(args.resume)
+        except (FileNotFoundError, ValueError) as error:
+            print(f"Cannot resume benchmark: {error}")
+            return 1
+    else:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        results_dir = RESULTS_ROOT / timestamp
+        completed_runs = None
+
     # Cleanup happens ONCE, before any compilation or benchmark.
     prepare_system()
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    results_dir = RESULTS_ROOT / timestamp
     build_root = results_dir / "build"
     logs_dir = results_dir / "logs"
 
-    build_root.mkdir(parents=True)
-    logs_dir.mkdir(parents=True)
+    build_root.mkdir(parents=True, exist_ok=args.resume is not None)
+    logs_dir.mkdir(parents=True, exist_ok=args.resume is not None)
 
     run_csv = results_dir / "benchmark_runs.csv"
     summary_csv = results_dir / "benchmark_summary.csv"
@@ -553,41 +729,42 @@ def main():
     print("\nResults directory:")
     print(results_dir)
 
-    with open(run_csv, "w", newline="") as csv_file:
-        fieldnames = [
-            "application",
-            "image_size",
-            "configuration",
-            "run",
-            "return_code",
-            "internal_timings_ms",
-            "internal_timing_labels",
-            "external_real_s",
-            "external_user_s",
-            "external_sys_s",
-            "max_rss_kb",
-            "cpu_percent",
-            "log_file",
-        ]
-
+    mode = "a" if args.resume is not None else "w"
+    with open(run_csv, mode, newline="", buffering=1) as csv_file:
         writer = csv.DictWriter(
             csv_file,
-            fieldnames=fieldnames,
+            fieldnames=CSV_FIELDS,
         )
-        writer.writeheader()
+        if args.resume is None:
+            writer.writeheader()
 
         for size in IMAGE_SIZES:
+            size_cases = [
+                key for key in expected_configurations() if key[1] == str(size)
+            ]
+            expected_run_numbers = set(range(1, REPETITIONS + 1))
+            if completed_runs is not None and all(
+                completed_runs.get(key, set()) >= expected_run_numbers
+                for key in size_cases
+            ):
+                print(f"\nSkipping completed image size: {size} x {size}")
+                continue
+
             print("\n" + "#" * 65)
             print(f"IMAGE SIZE: {size} x {size}")
             print("#" * 65)
 
             build_dir = build_root / str(size)
-            build_dir.mkdir(parents=True)
+            build_dir.mkdir(parents=True, exist_ok=True)
 
-            binaries = compile_applications(size, build_dir)
+            binaries = compile_applications(
+                size,
+                build_dir,
+                reuse_existing=args.resume is not None,
+            )
 
             size_log_dir = logs_dir / str(size)
-            size_log_dir.mkdir(parents=True)
+            size_log_dir.mkdir(parents=True, exist_ok=True)
 
             # ------------------------------------------------
             # Sequential CPU implementations
@@ -603,6 +780,7 @@ def main():
                     {},
                     size_log_dir,
                     writer,
+                    completed_runs,
                 )
 
             # ------------------------------------------------
@@ -610,28 +788,28 @@ def main():
             # ------------------------------------------------
 
             for app in CPU_MPI:
-                for ranks in MPI_RANKS:
-                    for threads in OMP_THREADS:
-                        config_name = f"mpi{ranks}_omp{threads}"
+                for ranks, threads in MPI_OMP_CONFIGS:
+                    config_name = f"mpi{ranks}_omp{threads}"
 
-                        benchmark_configuration(
-                            binaries[app],
-                            app,
-                            size,
-                            config_name,
-                            [
-                                MPIEXEC,
-                                "--oversubscribe",
-                                "-np",
-                                str(ranks),
-                            ],
-                            {
-                                "OMP_NUM_THREADS": str(threads),
-                                "OMP_DYNAMIC": "FALSE",
-                            },
-                            size_log_dir,
-                            writer,
-                        )
+                    benchmark_configuration(
+                        binaries[app],
+                        app,
+                        size,
+                        config_name,
+                        [
+                            MPIEXEC,
+                            "--oversubscribe",
+                            "-np",
+                            str(ranks),
+                        ],
+                        {
+                            "OMP_NUM_THREADS": str(threads),
+                            "OMP_DYNAMIC": "FALSE",
+                        },
+                        size_log_dir,
+                        writer,
+                        completed_runs,
+                    )
 
             # ------------------------------------------------
             # CUDA implementations
@@ -647,6 +825,7 @@ def main():
                     {},
                     size_log_dir,
                     writer,
+                    completed_runs,
                 )
 
             csv_file.flush()

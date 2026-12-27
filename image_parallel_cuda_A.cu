@@ -6,7 +6,7 @@
 #define BLOCK_SIZE 256
 
 
-__global__ void blendKernel(int rows, int cols, const int *image1, const int *image2, int *image3, float alpha)
+__global__ void blendKernel(int rows, int cols, const uint8_t *image1, const uint8_t *image2, uint8_t *image3, float alpha)
 {
     int j = blockIdx.x * blockDim.x + threadIdx.x;
     int i = blockIdx.y * blockDim.y + threadIdx.y;
@@ -22,7 +22,7 @@ __global__ void blendKernel(int rows, int cols, const int *image1, const int *im
 }
 
 // 2. Increase grayscale brightness
-__global__ void increaseBrightnessKernel(int n, int *image)
+__global__ void increaseBrightnessKernel(int n, uint8_t *image)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
 
@@ -50,16 +50,16 @@ __global__ void increaseBrightnessRGBKernel(int n, RGB *image)
 
 // 4. Convert RGB to grayscale
 __global__ void RGBtoGreyKernel(
-    int n, const RGB *image, float *gray)
+    int n, const RGB *image, uint8_t *gray)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
 
     if (idx < n)
     {
-        gray[idx] =
+        gray[idx] = (uint8_t)(0.5f +
             0.299f * image[idx].r +
             0.587f * image[idx].g +
-            0.114f * image[idx].b;
+            0.114f * image[idx].b);
     }
 }
 
@@ -67,7 +67,7 @@ __global__ void RGBtoGreyKernel(
 // INITIALIZATION
 // ============================================================
 
-void initializeImage(int rows, int cols, int (*image)[cols])
+void initializeImage(int rows, int cols, uint8_t (*image)[cols])
 {
     for (int i = 0; i < rows; i++)
     {
@@ -107,14 +107,14 @@ int main()
     // HOST MEMORY
     // --------------------------------------------------------
 
-    int (*image1)[cols] = malloc(rows * sizeof(*image1));
-    int (*image2)[cols] = malloc(rows * sizeof(*image2));
-    int (*image3)[cols] = malloc(rows * sizeof(*image3));
+    uint8_t (*image1)[cols] = malloc(rows * sizeof(*image1));
+    uint8_t (*image2)[cols] = malloc(rows * sizeof(*image2));
+    uint8_t (*image3)[cols] = malloc(rows * sizeof(*image3));
 
     RGB(*RGBImage1)
     [cols] = malloc(rows * sizeof(*RGBImage1));
 
-    float (*gray)[cols] = malloc(rows * sizeof(*gray));
+    uint8_t (*gray)[cols] = malloc(rows * sizeof(*gray));
 
     if (!image1 || !image2 || !image3 ||
         !RGBImage1 || !gray)
@@ -131,19 +131,19 @@ int main()
     // DEVICE MEMORY
     // --------------------------------------------------------
 
-    int *d_image1, *d_image2, *d_image3;
+    uint8_t *d_image1, *d_image2, *d_image3;
     RGB *d_RGBImage1;
-    float *d_gray;
+    uint8_t *d_gray;
 
-    cudaMalloc(&d_image1, rows * cols * sizeof(int));
+    cudaMalloc(&d_image1, rows * cols * sizeof(uint8_t));
 
-    cudaMalloc(&d_image2, rows * cols * sizeof(int));
+    cudaMalloc(&d_image2, rows * cols * sizeof(uint8_t));
 
-    cudaMalloc(&d_image3, rows * cols * sizeof(int));
+    cudaMalloc(&d_image3, rows * cols * sizeof(uint8_t));
 
     cudaMalloc(&d_RGBImage1, rows * cols * sizeof(RGB));
 
-    cudaMalloc(&d_gray, rows * cols * sizeof(float));
+    cudaMalloc(&d_gray, rows * cols * sizeof(uint8_t));
 
     // --------------------------------------------------------
     // START TIMING
@@ -160,9 +160,9 @@ int main()
     // HOST TO DEVICE
     // --------------------------------------------------------
 
-    cudaMemcpy(d_image1, image1, rows * cols * sizeof(int), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_image1, image1, rows * cols * sizeof(uint8_t), cudaMemcpyHostToDevice);
 
-    cudaMemcpy(d_image2, image2, rows * cols * sizeof(int), cudaMemcpyHostToDevice);
+    cudaMemcpy(d_image2, image2, rows * cols * sizeof(uint8_t), cudaMemcpyHostToDevice);
 
     cudaMemcpy(d_RGBImage1, RGBImage1, rows * cols * sizeof(RGB), cudaMemcpyHostToDevice);
 
@@ -196,7 +196,7 @@ int main()
 
     CUDA_CHECK(cudaMemcpy(
         image3, d_image3,
-        totalPixels * sizeof(int),
+        totalPixels * sizeof(uint8_t),
         cudaMemcpyDeviceToHost));
 
     CUDA_CHECK(cudaMemcpy(
@@ -206,7 +206,7 @@ int main()
 
     CUDA_CHECK(cudaMemcpy(
         gray, d_gray,
-        totalPixels * sizeof(float),
+        totalPixels * sizeof(uint8_t),
         cudaMemcpyDeviceToHost));
 
     // --------------------------------------------------------
@@ -227,11 +227,11 @@ int main()
     // SAVE RESULTS
     // --------------------------------------------------------
 
-    saveRGB(rows, cols, RGBImage1, "original_cuda.ppm");
+    saveRGB1D(rows, cols, &RGBImage1[0][0], "original_cuda.ppm");
 
-    saveGrayInt(rows, cols, image3, "brightness_cuda.pgm");
+    saveGrayU81D(rows, cols, &image3[0][0], "brightness_cuda.pgm");
 
-    saveGray(rows, cols, gray, "grayscale_cuda.pgm");
+    saveGrayU81D(rows, cols, &gray[0][0], "grayscale_cuda.pgm");
 
     // --------------------------------------------------------
     // CLEANUP

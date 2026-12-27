@@ -5,7 +5,7 @@
 #include <time.h>
 #include "image_utils.h"
 
-void increaseBrightnes(int rows, int cols, int (*image)[cols])
+void increaseBrightnes(int rows, int cols, uint8_t (*image)[cols])
 {
     for (int i = 0; i < rows; i++)
     {
@@ -36,9 +36,9 @@ void increaseBrightnesRGB(int rows, int cols, RGB (*image)[cols])
 }
 
 void blend(int rows, int cols,
-           int (*image1)[cols],
-           int (*image2)[cols],
-           int (*image3)[cols],
+           const uint8_t (*image1)[cols],
+           const uint8_t (*image2)[cols],
+           uint8_t (*image3)[cols],
            float alpha)
 {
     for (int i = 0; i < rows; i++)
@@ -53,8 +53,8 @@ void blend(int rows, int cols,
 }
 
 void RGBtoGrey(int rows, int cols,
-               RGB (*image)[cols],
-               float (*gray)[cols])
+               const RGB (*image)[cols],
+               uint8_t (*gray)[cols])
 {
     float M[3] = {0.299f, 0.587f, 0.114f};
 
@@ -62,10 +62,10 @@ void RGBtoGrey(int rows, int cols,
     {
         for (int j = 0; j < cols; j++)
         {
-            gray[i][j] =
+            gray[i][j] = (uint8_t)(0.5f +
                 M[0] * image[i][j].r +
                 M[1] * image[i][j].g +
-                M[2] * image[i][j].b;
+                M[2] * image[i][j].b);
         }
     }
 }
@@ -101,17 +101,17 @@ int main(void)
     printf("Image dimensions: %d x %d\n", rows, cols);
 
     /* Allocate grayscale images. */
-    int (*image1)[cols] = malloc((size_t)rows * sizeof(*image1));
-    int (*image2)[cols] = malloc((size_t)rows * sizeof(*image2));
-    int (*image3)[cols] = malloc((size_t)rows * sizeof(*image3));
+    uint8_t (*image1)[cols] = malloc((size_t)rows * sizeof(*image1));
+    uint8_t (*image2)[cols] = malloc((size_t)rows * sizeof(*image2));
+    uint8_t (*image3)[cols] = malloc((size_t)rows * sizeof(*image3));
 
     /* Allocate RGB images. */
     RGB (*RGBImage1)[cols] = malloc((size_t)rows * sizeof(*RGBImage1));
     RGB (*RGBImage2)[cols] = malloc((size_t)rows * sizeof(*RGBImage2));
 
     /* Allocate grayscale conversion outputs. */
-    float (*gray1)[cols] = malloc((size_t)rows * sizeof(*gray1));
-    float (*gray2)[cols] = malloc((size_t)rows * sizeof(*gray2));
+    uint8_t (*gray1)[cols] = malloc((size_t)rows * sizeof(*gray1));
+    uint8_t (*gray2)[cols] = malloc((size_t)rows * sizeof(*gray2));
 
     if (!image1 || !image2 || !image3 ||
         !RGBImage1 || !RGBImage2 || !gray1 || !gray2)
@@ -167,13 +167,13 @@ int main(void)
     printf("Execution time: %.3f ms\n", elapsed);
 
     /* Save results. */
-    saveGrayInt(rows, cols, image3, "blend_brightness.pgm");
+    saveGrayU8(rows, cols, image3, "blend_brightness.pgm");
 
     saveRGB(rows, cols, RGBImage1, "colord1_brightness.ppm");
     saveRGB(rows, cols, RGBImage2, "colord2_brightness.ppm");
 
-    saveGray(rows, cols, gray1, "colord1_grayscale.pgm");
-    saveGray(rows, cols, gray2, "colord2_grayscale.pgm");
+    saveGrayU8(rows, cols, gray1, "colord1_grayscale.pgm");
+    saveGrayU8(rows, cols, gray2, "colord2_grayscale.pgm");
 
     /* Free memory. */
     free(image1);

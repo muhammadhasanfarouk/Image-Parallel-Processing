@@ -18,10 +18,13 @@ Image-Parallel-Processing/
 ├── image_parallel2.c       # MPI + OpenMP, reversed loop order
 ├── image_parallel_cuda.cu  # CUDA Version 1
 ├── image_parallel_cuda2.cu # CUDA Version 2
+├── image_parallel_cuda3.cu # CUDA Version 3, fused global-memory pipeline
 ├── image_utils.c            # Image processing utilities
 ├── image_utils.h
 └── image_types.h            # RGB pixel structure
 ```
+
+Generated images are saved under `images/`; the directory is created as needed and ignored by Git. Input images remain in the working directory.
 
 ## Compilation
 
@@ -59,11 +62,16 @@ nvcc -O3 image_parallel_cuda.cu image_utils.o \
 
 nvcc -O3 image_parallel_cuda2.cu image_utils.o \
     -o image_parallel_cuda2
+
+nvcc -O3 image_parallel_cuda3.cu image_utils.o \
+    -o image_parallel_cuda3
 ```
+
+CUDA Version 3 uses global-memory buffers for intermediate images and keeps each processing stage in a separate kernel, without rebuilding texture arrays. It reuses one host grayscale scratch buffer when saving results.
 
 ## Benchmarking Methodology
 
-Each configuration was executed five times where possible.
+The benchmark tables combine all records in the two latest non-empty result files: `benchmark/results/20261213_225248/benchmark_runs.csv` and `benchmark/results/20261214_154216/benchmark_runs.csv`. Matching records are pooled by application, image size, and configuration. Unless noted otherwise, values are medians of successful measured runs; zero CUDA event times are excluded as invalid.
 
 Three different timing measurements are relevant:
 
@@ -121,64 +129,69 @@ These measurements are presented separately and should not be directly compared 
 
 ---
 
+## Direct Comparison: Mine vs. AI-made
+
+A fair direct CPU benchmark was run against the separate `AI_made/` implementation. Neither implementation was changed for the benchmark. All buffers were allocated before timing, and both implementations used the same pipeline order:
+
+1. RGB brightness increase
+2. RGB-to-grayscale conversion
+3. Grayscale brightness increase
+4. Blend the grayscale source with the converted image
+5. Blended grayscale brightness increase
+6. 3x3 box blur
+
+The timer was started immediately before stage 1 and stopped immediately after stage 6 for both implementations. Internal allocation and copy operations were excluded from both measurements. The OpenMP comparison used 16 threads. Each size ran one warm-up call followed by seven measured calls; the table reports the median measured pipeline time. Platform: AMD Ryzen 9 5900HX (16 logical CPUs), Linux, GCC with `-O3`.
+
+| Image size | Mine sequential | AI-made sequential | Mine vs. AI sequential | Mine OpenMP (16 threads) | AI-made OpenMP (16 threads) | Mine vs. AI OpenMP |
+|---|---:|---:|---:|---:|---:|---:|
+| 1K x 1K | 8.679 ms | 7.739 ms | AI 1.12x faster | 1.662 ms | 2.613 ms | Mine 1.57x faster |
+| 5K x 5K | 213.861 ms | 194.999 ms | AI 1.10x faster | 42.048 ms | 45.199 ms | Mine 1.07x faster |
+| 10K x 10K | 840.001 ms | 782.092 ms | AI 1.07x faster | 152.347 ms | 173.516 ms | Mine 1.14x faster |
+| 20K x 20K | 3382.859 ms | 3158.032 ms | AI 1.07x faster | 616.798 ms | 672.543 ms | Mine 1.09x faster |
+
+This is a computation-and-pipeline benchmark, not an application-file-I/O benchmark.
+
+### Why mine is the project implementation
+
+Mine is the original/reference implementation for this project. Its pipeline is the implementation that is validated against the project’s existing RGB layout and data types, and it preserves the original equations used in the repository: floating-point BT.601-style grayscale coefficients (`0.299`, `0.587`, `0.114`) and floating-point alpha blending followed by rounding. The AI-made implementation is an equivalent design variant, but it replaces those equations with integer BT.601 coefficients (`77/256`, `150/256`, `29/256`) and integer blending/rounding. Those variants can produce different pixels at rounding boundaries, so they are semantically related implementations rather than guaranteed byte-for-byte identical implementations.
+
+The benchmark therefore measures **performance only**; it does not redefine which implementation is correct. The reference mine implementation is correct for this repository because it follows the original pipeline and data representation. The AI-made integer implementation is valid if integer BT.601 coefficients and integer rounding are intended, but that is a changed numerical specification rather than a change to mine.
+
+In the sequential results, AI-made is 7–12% faster because integer arithmetic avoids floating-point conversion and blending operations. In the OpenMP results, mine is faster at every tested size because its established parallel loops scale well for this workload; mine also has the largest margin at 1K (1.57x). OpenMP behavior remains workload- and overhead-dependent, and an isolated 1K timing should not be interpreted as a general guarantee.
+
+---
+
 ## CPU and MPI + OpenMP Results
 
 ### Original loop order
 
-The following measurements compare sequential execution against MPI + OpenMP using eight MPI processes and different OpenMP thread counts.
+The MPI configuration shown for each size is the fastest tested configuration by median internal computation time. MPI process/thread counts are written as `processes × threads`. All values are milliseconds.
 
-All values are in milliseconds.
+| Image size | Sequential median | Fastest MPI + OpenMP configuration | MPI median | Speedup over sequential |
+|---|---:|---|---:|---:|
+| 1K × 1K | 11.622 | 8 × 2 | 2.111 | **5.51×** |
+| 5K × 5K | 296.400 | 1 × 16 | 63.091 | **4.70×** |
+| 10K × 10K | 1172.865 | 2 × 6 | 262.620 | **4.47×** |
+| 15K × 15K | 2613.998 | 8 × 2 | 566.749 | **4.61×** |
+| 17K × 17K | 3370.898 | 4 × 4 | 720.954 | **4.68×** |
+| 20K × 20K | 4642.523 | 4 × 4 | 998.007 | **4.65×** |
 
-| Image size | Configuration | Average (ms) | Median (ms) |
-|---|---|---:|---:|
-| 1K × 1K | Sequential | 13.620 | 13.674 |
-| 1K × 1K | MPI 8 × 2 | 3.408 | 3.152 |
-| 1K × 1K | MPI 8 × 4 | 2.427 | 2.432 |
-| 1K × 1K | MPI 8 × 6 | 3.459 | 2.789 |
-| 1K × 1K | MPI 8 × 8 | 3.384 | 3.225 |
-| 1K × 1K | MPI 8 × 10 | 4.929 | 4.835 |
-| 10K × 10K | Sequential | 619.632 | 475.168 |
-| 10K × 10K | MPI 8 × 2 | 226.864 | 223.029 |
-| 10K × 10K | MPI 8 × 4 | 204.698 | 202.526 |
-| 10K × 10K | MPI 8 × 6 | 214.686 | 215.680 |
-| 10K × 10K | MPI 8 × 8 | 216.079 | 217.939 |
-| 10K × 10K | MPI 8 × 10 | 217.883 | 214.743 |
-| 15K × 15K | Sequential | 1510.663 | 1445.371 |
-| 15K × 15K | MPI 8 × 2 | 751.612 | 784.956 |
-| 17K × 17K | Sequential | 2090.087 | 2241.016 |
-| 17K × 17K | MPI 8 × 2 | 683.612 | 686.538 |
-| 20K × 20K | Sequential | 1743.667 | 1742.417 |
-| 20K × 20K | MPI 8 × 2 | 767.800 | 767.660 |
-| 20K × 20K | MPI 8 × 4 | 770.819 | 769.175 |
-| 20K × 20K | MPI 8 × 6 | 799.872 | 768.599 |
-| 20K × 20K | MPI 8 × 8 | 769.780 | 770.003 |
-| 20K × 20K | MPI 8 × 10 | 810.874 | 771.144 |
-
-The first sequential run at 10K is an outlier, explaining the difference between the average and median.
-
-The additional 15K and 17K measurements use five runs each. The MPI + OpenMP configuration was `OMP_NUM_THREADS=2` with eight MPI processes. The first MPI batch in the supplied log was run before recompilation and is assigned to 17K; the second batch followed recompilation of the source configured for 15K.
+Speedup is `sequential median / MPI median`. The best MPI configuration varies with image size; the fastest result is selected from the tested process/thread combinations rather than assuming one configuration is best for every workload.
 
 ### Reversed loop order
 
-The loop traversal order was reversed to investigate how memory access patterns affect performance.
-
-| Image size | Configuration | Average (ms) | Median (ms) |
-|---|---|---:|---:|
-| 20K × 20K | Sequential | 3976.190 | 3983.262 |
-| 20K × 20K | MPI 8 × 2 | 2178.742 | 2193.993 |
-| 20K × 20K | MPI 8 × 4 | 2123.408 | 2136.186 |
-| 20K × 20K | MPI 8 × 6 | 2022.512 | 2019.599 |
-| 20K × 20K | MPI 8 × 8 | 2045.043 | 1995.982 |
-| 20K × 20K | MPI 8 × 10 | 1956.354 | 1960.781 |
+| Image size | Sequential median | Fastest MPI + OpenMP configuration | MPI median | Speedup over sequential |
+|---|---:|---|---:|---:|
+| 1K × 1K | 17.052 | 8 × 2 | 2.974 | **5.73×** |
+| 5K × 5K | 699.706 | 8 × 2 | 106.673 | **6.56×** |
+| 10K × 10K | 3005.327 | 8 × 1 | 422.026 | **7.12×** |
+| 15K × 15K | 7814.324 | 8 × 2 | 1171.568 | **6.67×** |
+| 17K × 17K | 10316.098 | 8 × 1 | 1559.557 | **6.61×** |
+| 20K × 20K | 15113.904 | 8 × 1 | 2254.910 | **6.70×** |
 
 ### Loop-order observations
 
-For the 20K sequential implementation:
-
-- Original loop order: approximately 1742 ms median.
-- Reversed loop order: approximately 3983 ms median.
-
-This illustrates the importance of memory access patterns. Accessing memory in an order that matches the underlying row-major layout generally improves spatial locality and cache utilization.
+The reversed sequential loop was slower than the original-order loop at every tested size. Its median took **1.47×**, **2.36×**, **2.56×**, **2.99×**, **3.06×**, and **3.26×** as long for 1K, 5K, 10K, 15K, 17K, and 20K respectively. This is consistent with the effect of memory traversal order on row-major data locality.
 
 ---
 
@@ -236,12 +249,12 @@ Shared memory is used in the blur kernel:
 ```cpp
 #define TILE_SIZE 16
 
-__shared__ int tile[TILE_SIZE + 2][TILE_SIZE + 2];
+__shared__ uint8_t tile[TILE_SIZE + 2][TILE_SIZE + 2];
 ```
 
 Each block processes a 16 × 16 tile. The additional two rows and columns provide the halo required for the 3 × 3 blur neighborhood.
 
-The tile therefore contains 18 × 18 = 324 integer elements.
+The tile therefore contains 18 × 18 = 324 one-byte grayscale pixels.
 
 Threads cooperatively load the tile and its halo into shared memory, synchronize using `__syncthreads()`, and then perform the blur using shared-memory accesses rather than repeatedly reading neighboring pixels from global memory.
 
@@ -251,405 +264,91 @@ Threads cooperatively load the tile and its halo into shared memory, synchronize
 
 ## CUDA Kernel Execution Time
 
-All timings below are GPU kernel execution times measured using CUDA events, in milliseconds.
+CUDA event timings in milliseconds, summarized as the median of valid measurements:
 
-### Version 1 — Baseline
+| Image size | Version 1 — Baseline | Version 2 — Texture, Constant, Shared |
+|---|---:|---:|
+| 1K × 1K | 0.281 | 24.561 |
+| 5K × 5K | 4.696 | 601.151 |
+| 10K × 10K | 18.209 | 2393.156 |
+| 15K × 15K | 40.908 | 10588.108 |
+| 17K × 17K | 52.530 | 13539.329 |
+| 20K × 20K | 72.559 | 18729.152 |
 
-#### 1K × 1K
-
-| Run | Kernel time (ms) |
-|---|---:|
-| 1 | 16.4634 |
-| 2 | 0.2913 |
-| 3 | 0.2693 |
-| 4 | 0.2313 |
-| 5 | 0.2714 |
-| **Average** | **3.5073** |
-| **Median** | **0.2704** |
-
-The first run is a significant outlier. The median is more representative of the repeated warm runs.
-
-#### 10K × 10K
-
-| Run | Kernel time (ms) |
-|---|---:|
-| 1 | 16.2839 |
-| 2 | 16.4428 |
-| 3 | 16.2419 |
-| 4 | 16.2475 |
-| 5 | 16.2555 |
-| **Average** | **16.2943** |
-| **Median** | **16.2555** |
-
-#### 15K × 15K
-
-| Run | Kernel time (ms) |
-|---|---:|
-| 1 | 36.4082 |
-| 2 | 36.5227 |
-| 3 | 36.5431 |
-| 4 | 36.7385 |
-| 5 | 36.4049 |
-| **Average** | **36.5235** |
-| **Median** | **36.5227** |
-
-#### 17K × 17K
-
-| Run | Kernel time (ms) |
-|---|---:|
-| 1 | 46.7346 |
-| 2 | 46.7457 |
-| 3 | 46.9194 |
-| 4 | 46.7432 |
-| 5 | 46.8061 |
-| **Average** | **46.7898** |
-| **Median** | **46.7457** |
-
-#### 20K × 20K
-
-The reported kernel execution time was `0.0000 ms` across completed runs, despite application runtimes of approximately 67–77 seconds.
-
-These kernel measurements are invalid and must not be interpreted as zero execution time.
-
-The application runtime records are included in the CUDA application timing section below.
-
----
-
-### Version 2 — Texture, Constant, and Shared Memory
-
-#### 1K × 1K
-
-| Run | Kernel time (ms) |
-|---|---:|
-| 1 | 0.2160 |
-| 2 | 0.2173 |
-| 3 | 0.2123 |
-| 4 | 0.2117 |
-| 5 | 0.2193 |
-| **Average** | **0.2153** |
-| **Median** | **0.2160** |
-
-#### 10K × 10K
-
-| Run | Kernel time (ms) |
-|---|---:|
-| 1 | 18.4984 |
-| 2 | 18.4823 |
-| 3 | 18.5004 |
-| 4 | 18.5005 |
-| 5 | 18.5009 |
-| **Average** | **18.4965** |
-| **Median** | **18.4984** |
-
-#### 15K × 15K
-
-| Run | Kernel time (ms) |
-|---|---:|
-| 1 | 41.5697 |
-| 2 | 41.5699 |
-| 3 | 41.5319 |
-| 4 | 41.5324 |
-| 5 | 41.5114 |
-| **Average** | **41.5431** |
-| **Median** | **41.5324** |
-
-#### 17K × 17K
-
-| Run | Kernel time (ms) |
-|---|---:|
-| 1 | 31.5277 |
-| 2 | 31.1714 |
-| 3 | 31.5426 |
-| 4 | 31.5389 |
-| 5 | 31.5327 |
-| **Average** | **31.4627** |
-| **Median** | **31.5327** |
-
-#### 20K × 20K
-
-| Run | Kernel time (ms) |
-|---|---:|
-| 1 | 43.1734 |
-| 2 | 43.2069 |
-| 3 | 43.1732 |
-| 4 | 43.1754 |
-| 5 | 43.4661 |
-| **Average** | **43.2390** |
-| **Median** | **43.1754** |
+Version 1 has twenty valid measurements through 17K and ten at 20K. Version 2 has twenty valid measurements through 10K, ten at 15K–20K, and zero CUDA event results in the earlier records at 15K and 17K; those zeros are excluded from the medians.
 
 ---
 
 ## Version 1 vs. Version 2 — Kernel Performance Comparison
 
-The speedup ratio is:
+The ratio is `Version 1 median / Version 2 median`. A value above 1 means Version 2 is faster; below 1 means it is slower.
 
-`Speedup = Version 1 median / Version 2 median`
-
-The percentage difference is:
-
-`Percentage difference = ((Version 1 time - Version 2 time) / Version 1 time) × 100`
-
-Interpretation:
-
-- A speedup greater than 1 means Version 2 is faster.
-- A speedup below 1 means Version 2 is slower.
-- A positive percentage means Version 2 is faster.
-- A negative percentage means Version 2 is slower.
-
-| Image size | Version 1 median (ms) | Version 2 median (ms) | Speedup (V1 / V2) | Difference |
+| Image size | Version 1 median (ms) | Version 2 median (ms) | V1 / V2 ratio | Result |
 |---|---:|---:|---:|---:|
-| 1K × 1K | 0.2704 | 0.2160 | 1.252× | **20.1% faster** |
-| 10K × 10K | 16.2555 | 18.4984 | 0.879× | **13.8% slower** |
-| 15K × 15K | 36.5227 | 41.5324 | 0.879× | **13.7% slower** |
-| 17K × 17K | 46.7457 | 31.5327 | 1.482× | **32.5% faster** |
-| 20K × 20K | Invalid timing | 43.1754 | — | Cannot compare |
+| 1K × 1K | 0.281 | 24.561 | 0.0114× | Version 2 is 87.53× slower |
+| 5K × 5K | 4.696 | 601.151 | 0.0078× | Version 2 is 128.01× slower |
+| 10K × 10K | 18.209 | 2393.156 | 0.0076× | Version 2 is 131.42× slower |
+| 15K × 15K | 40.908 | 10588.108 | 0.0039× | Version 2 is 258.83× slower |
+| 17K × 17K | 52.530 | 13539.329 | 0.0039× | Version 2 is 257.75× slower |
+| 20K × 20K | 72.559 | 18729.152 | 0.0039× | Version 2 is 258.12× slower |
 
 ### Performance observations
 
-- At 1K × 1K, Version 2 is approximately 20.1% faster.
-- At 10K × 10K, Version 2 is approximately 13.8% slower.
-- At 15K × 15K, Version 2 is approximately 13.7% slower.
-- At 17K × 17K, Version 2 is approximately 32.5% faster.
-- At 20K × 20K, Version 1's event timing is invalid, so no reliable speedup can be calculated.
+- Version 1 is faster at every size where both CUDA versions have valid timings.
+- Zero CUDA event values in the earlier records are excluded; the later 15K and 17K measurements provide valid comparisons.
 
-These results show that Version 2 does not consistently outperform Version 1. The effect of the memory optimizations depends on image size and workload.
-
-Shared memory is only used in the blur kernel, while texture memory is used for read-only input access in the other relevant kernels. Therefore, the overall results reflect the combined behavior of multiple kernels rather than the performance of one memory mechanism alone.
+These results reflect the combined workload, not an isolated comparison of texture, constant, or shared memory. Shared memory is only used in the blur kernel.
 
 ---
 
-## CUDA Application Runtime and System CPU Time
+## Application Wall-Clock Runtime
 
-The following tables contain the external Linux `time` measurements for each CUDA run.
+The external Linux `time` command measures complete process runtime, including startup, allocation, transfers, and computation. The table reports median `real` wall-clock seconds; these are end-to-end times, not GPU kernel timings.
 
-All values are in seconds.
+| Image size | Sequential | Best internal-time MPI configuration | CUDA Version 1 | CUDA Version 2 |
+|---|---:|---:|---:|---:|
+| 1K × 1K | 0.070 | 1.840 (8 × 2) | 0.330 | 0.340 |
+| 5K × 5K | 1.790 | 3.630 (1 × 16) | 2.120 | 2.465 |
+| 10K × 10K | 7.145 | 9.455 (2 × 6) | 7.785 | 8.985 |
+| 15K × 15K | 15.635 | 23.430 (8 × 2) | 16.835 | 20.715 |
+| 17K × 17K | 19.995 | 26.470 (4 × 4) | 21.485 | 26.515 |
+| 20K × 20K | 27.865 | 35.380 (4 × 4) | 29.830 | 36.535 |
 
-- `real`: complete application wall-clock runtime.
-- `user`: accumulated user-space CPU time.
-- `sys`: accumulated system CPU time.
-
-### Version 1 — Baseline
-
-#### 1K × 1K
-
-| Run | real (s) | user (s) | sys (s) |
-|---|---:|---:|---:|
-| 1 | 2.858 | 0.099 | 2.417 |
-| 2 | 0.489 | 0.112 | 0.262 |
-| 3 | 0.494 | 0.095 | 0.254 |
-| 4 | 0.465 | 0.106 | 0.250 |
-| 5 | 0.475 | 0.090 | 0.261 |
-
-#### 10K × 10K
-
-| Run | real (s) | user (s) | sys (s) |
-|---|---:|---:|---:|
-| 1 | 15.775 | 8.458 | 6.875 |
-| 2 | 14.490 | 8.854 | 5.409 |
-| 3 | 14.624 | 8.933 | 5.449 |
-| 4 | 15.811 | 9.574 | 5.930 |
-| 5 | 15.356 | 9.249 | 5.835 |
-
-#### 15K × 15K
-
-| Run | real (s) | user (s) | sys (s) |
-|---|---:|---:|---:|
-| 1 | 32.053 | 18.587 | 12.848 |
-| 2 | 34.066 | 18.733 | 13.506 |
-| 3 | 31.327 | 18.940 | 11.985 |
-| 4 | 32.900 | 19.859 | 12.445 |
-| 5 | 34.915 | 19.161 | 13.874 |
-
-#### 17K × 17K
-
-| Run | real (s) | user (s) | sys (s) |
-|---|---:|---:|---:|
-| 1 | 47.424 | 26.840 | 18.254 |
-| 2 | 47.789 | 26.732 | 18.770 |
-| 3 | 45.988 | 27.111 | 17.104 |
-| 4 | 51.117 | 28.969 | 19.648 |
-| 5 | 49.348 | 29.301 | 18.233 |
-
-#### 20K × 20K
-
-| Run | real (s) | user (s) | sys (s) |
-|---|---:|---:|---:|
-| 1 | 67.341 | 41.256 | 22.601 |
-| 2 | 70.616 | 42.502 | 24.946 |
-| 3 | 71.704 | 43.657 | 25.422 |
-| 4 | 77.311 | 46.769 | 26.977 |
-| 5 | 76.807 | 46.044 | 27.107 |
-
-The 20K application runs completed, but the corresponding CUDA event measurements were reported as `0.0000 ms`. These event timings are invalid and are not used in the kernel comparison.
-
-### Version 2 — Texture, Constant, and Shared Memory
-
-#### 1K × 1K
-
-| Run | real (s) | user (s) | sys (s) |
-|---|---:|---:|---:|
-| 1 | 3.428 | 0.095 | 2.922 |
-| 2 | 0.467 | 0.088 | 0.247 |
-| 3 | 0.436 | 0.089 | 0.248 |
-| 4 | 0.456 | 0.095 | 0.249 |
-| 5 | 0.443 | 0.090 | 0.256 |
-
-#### 10K × 10K
-
-| Run | real (s) | user (s) | sys (s) |
-|---|---:|---:|---:|
-| 1 | 14.073 | 7.740 | 6.185 |
-| 2 | 12.236 | 7.392 | 4.557 |
-| 3 | 12.534 | 7.644 | 4.648 |
-| 4 | 12.442 | 7.720 | 4.561 |
-| 5 | 12.465 | 7.741 | 4.605 |
-
-#### 15K × 15K
-
-| Run | real (s) | user (s) | sys (s) |
-|---|---:|---:|---:|
-| 1 | 28.837 | 16.822 | 11.411 |
-| 2 | 27.237 | 16.555 | 10.157 |
-| 3 | 27.067 | 16.655 | 10.029 |
-| 4 | 27.137 | 16.783 | 10.020 |
-| 5 | 27.168 | 16.777 | 10.094 |
-
-#### 17K × 17K
-
-| Run | real (s) | user (s) | sys (s) |
-|---|---:|---:|---:|
-| 1 | 35.270 | 20.764 | 14.071 |
-| 2 | 33.756 | 20.866 | 12.475 |
-| 3 | 34.529 | 21.255 | 12.817 |
-| 4 | 33.914 | 21.107 | 12.549 |
-| 5 | 33.964 | 21.201 | 12.521 |
-
-#### 20K × 20K
-
-| Run | real (s) | user (s) | sys (s) |
-|---|---:|---:|---:|
-| 1 | 48.004 | 28.690 | 18.847 |
-| 2 | 48.191 | 28.873 | 18.999 |
-| 3 | 46.788 | 28.904 | 17.544 |
-| 4 | 46.805 | 29.047 | 17.407 |
-| 5 | 46.703 | 29.180 | 17.346 |
-
-### Application runtime observations
-
-The application runtime includes more than kernel execution. It also includes host-side work, memory allocation, and memory transfers.
-
-The `sys` values show that a substantial portion of CPU time is spent in system calls and kernel-side operations during these runs. However, `sys` time is not GPU execution time and should not be interpreted as such.
-
-The first 1K run in each version is substantially slower than subsequent runs. This is consistent with initialization and first-run overhead, so warm runs should be considered separately when evaluating application runtime.
+For these end-to-end measurements, the CUDA speedup relative to sequential is `sequential real / CUDA real`. The resulting ratios for Version 1 are **0.21×, 0.84×, 0.92×, 0.93×, 0.93×, and 0.93×** across the listed sizes; for Version 2 they are **0.21×, 0.73×, 0.80×, 0.75×, 0.75×, and 0.76×**. A ratio below 1 means the CUDA application took longer than the sequential application. These whole-program results differ from the kernel-only comparison because of host-side setup and data-transfer overhead.
 
 ---
 
 ## CPU, MPI, and CUDA Comparison
 
-The CPU/MPI and CUDA measurements use different timing mechanisms and should be compared carefully.
+Internal timing and wall-clock timing answer different questions. CPU sequential and MPI values below are measured computation times; CUDA values are event timings. The CUDA-to-CPU ratios therefore compare measured computation intervals, not complete application speedups.
 
-- Sequential CPU time measures the elapsed time of the computation.
-- MPI + OpenMP time measures the maximum elapsed time across MPI ranks.
-- CUDA event time measures GPU kernel execution.
-- Linux `real` time measures the entire application runtime.
-- Linux `user` and `sys` measure CPU time, not GPU execution time.
+### Computation-time speedups
 
-For a fair end-to-end comparison, use application wall-clock runtime for all implementations, with the same input data and equivalent processing operations.
+| Image size | Sequential (ms) | Fastest MPI + OpenMP (ms/configuration) | MPI speedup vs sequential | CUDA V1 (ms) | V1 speedup vs sequential / MPI | CUDA V2 (ms) | V2 speedup vs sequential / MPI |
+|---|---:|---|---:|---:|---:|---:|---:|
+| 1K × 1K | 11.622 | 2.111 (8 × 2) | **5.51×** | 0.281 | **41.42× / 7.52×** | 24.561 | **0.47× / 0.09×** |
+| 5K × 5K | 296.400 | 63.091 (1 × 16) | **4.70×** | 4.696 | **63.11× / 13.43×** | 601.151 | **0.49× / 0.10×** |
+| 10K × 10K | 1172.865 | 262.620 (2 × 6) | **4.47×** | 18.209 | **64.41× / 14.42×** | 2393.156 | **0.49× / 0.11×** |
+| 15K × 15K | 2613.998 | 566.749 (8 × 2) | **4.61×** | 40.908 | **63.90× / 13.85×** | 10588.108 | **0.25× / 0.05×** |
+| 17K × 17K | 3370.898 | 720.954 (4 × 4) | **4.68×** | 52.530 | **64.17× / 13.72×** | 13539.329 | **0.25× / 0.05×** |
+| 20K × 20K | 4642.523 | 998.007 (4 × 4) | **4.65×** | 72.559 | **63.98× / 13.75×** | 18729.152 | **0.25× / 0.05×** |
 
-CUDA event measurements are useful for studying GPU kernel performance independently of host-side overhead.
+Speedup is `reference computation median / implementation computation median`; values greater than 1 indicate a shorter measured interval. The CUDA speedups are kernel-only ratios and must not be presented as end-to-end application speedups.
 
-### All implementation types
+### End-to-end application runtime
 
-| Implementation | Source file | Parallel model | Loop order | Memory/features | Benchmark status |
-|---|---|---|---|---|---|
-| Sequential | `image.c` | Single CPU thread | Row-major / original | Host memory | 1K, 10K, 15K, 17K, 20K benchmarked |
-| Sequential reversed loop | `image2.c` | Single CPU thread | Column outer / reversed | Host memory | 20K benchmarked |
-| MPI + OpenMP | `image_parallel.c` | 8 MPI processes × 2–10 OpenMP threads | Row-major / original | MPI row distribution; OpenMP in processing loops | 1K, 10K, 15K, 17K, 20K benchmarked |
-| MPI + OpenMP reversed loop | `image_parallel2.c` | 8 MPI processes × 2–10 OpenMP threads | Column outer / reversed | MPI row distribution; OpenMP in processing loops | 20K benchmarked |
-| CUDA baseline (Version 1) | `image_parallel_cuda.cu` | CUDA threads/blocks | 1D or 2D device indexing | Global memory; `cudaMalloc`; `cudaMemcpy` | 1K, 10K, 15K, 17K benchmarked; 20K kernel timing invalid |
-| CUDA optimized (Version 2) | `image_parallel_cuda2.cu` | CUDA threads/blocks | 2D `16 × 16` tile | Texture, constant, and shared memory | 1K, 10K, 15K, 17K, 20K benchmarked |
+Linux `real` includes the full process runtime, including startup and data transfers. The CUDA speedup columns use `sequential real / CUDA real`; a value below 1 means CUDA took longer end to end.
 
-### Timing comparison across implementations
-
-The tables below compare the recorded median values rather than first-run outliers. Timing is reported using its original unit and measurement type:
-
-- **Sequential and MPI:** computation elapsed time
-- **CUDA kernel:** GPU kernel execution time
-- **CUDA application:** complete Linux `real` wall-clock time
-
-| Image size | Sequential median (ms) | MPI + OpenMP median (ms) | CUDA V1 kernel median (ms) | CUDA V2 kernel median (ms) |
-|---|---:|---:|---:|---:|
-| 1K × 1K | 13.674 | 2.432 (8 processes × 4 threads) | 0.2704 | 0.2160 |
-| 10K × 10K | 475.168 | 202.526 (8 processes × 4 threads) | 16.2555 | 18.4984 |
-| 15K × 15K | 1445.371 | 784.956 (8 processes × 2 threads) | 36.5227 | 41.5324 |
-| 17K × 17K | 2241.016 | 686.538 (8 processes × 2 threads) | 46.7457 | 31.5327 |
-| 20K × 20K | 1742.417 | 767.660 (8 processes × 2 threads) | Invalid | 43.1754 |
-
-### CPU speedup comparison
-
-Speedup is calculated against the slowest implementation in each measured CPU group:
-
-`Speedup = reference median / implementation median`
-
-| Image size | Sequential original median (ms) | MPI + OpenMP original median (ms) | Fastest CPU implementation | Speedup over sequential original |
-|---|---:|---:|---|---:|
-| 1K × 1K | 13.674 | 2.432 (8 × 4) | MPI + OpenMP original | **5.62×** |
-| 10K × 10K | 475.168 | 202.526 (8 × 4) | MPI + OpenMP original | **2.35×** |
-| 15K × 15K | 1445.371 | 784.956 (8 × 2) | MPI + OpenMP original | **1.84×** |
-| 17K × 17K | 2241.016 | 686.538 (8 × 2) | MPI + OpenMP original | **3.26×** |
-| 20K × 20K | 1742.417 | 767.660 (8 × 2) | MPI + OpenMP original | **2.27×** |
-
-The speedups above compare CPU computation times only. At 15K, MPI + OpenMP is **1.84× faster** than sequential; at 17K, it is **3.26× faster**. The reversed 20K MPI result is **2.04× faster than sequential reversed** (`3983.262 / 1956.354`), while the reversed loop is slower than the original loop for both sequential and MPI + OpenMP execution.
-
-### CUDA versus sequential and MPI + OpenMP
-
-These ratios compare CUDA **kernel execution medians** with CPU **computation medians**. They are useful for comparing the measured computation intervals, but they are not complete end-to-end application speedups. CUDA event timing covers GPU kernel execution, whereas CPU/MPI timing covers the computation interval measured by those implementations. Use the separate Linux `real` comparison below for complete application runtime.
-
-| Image size | Sequential original median (ms) | MPI + OpenMP original median (ms) | CUDA V1 kernel median (ms) | CUDA V1 speedup vs sequential / MPI | CUDA V2 kernel median (ms) | CUDA V2 speedup vs sequential / MPI |
+| Image size | Sequential real (s) | MPI real (s) | CUDA V1 real (s) | V1 speedup vs sequential | CUDA V2 real (s) | V2 speedup vs sequential |
 |---|---:|---:|---:|---:|---:|---:|
-| 1K × 1K | 13.674 | 2.432 (8 × 4) | 0.2704 | **50.57× / 8.99×** | 0.2160 | **63.31× / 11.26×** |
-| 10K × 10K | 475.168 | 202.526 (8 × 4) | 16.2555 | **29.23× / 12.46×** | 18.4984 | **25.69× / 10.95×** |
-| 15K × 15K | 1445.371 | 784.956 (8 × 2) | 36.5227 | **39.57× / 21.49×** | 41.5324 | **34.80× / 18.90×** |
-| 17K × 17K | 2241.016 | 686.538 (8 × 2) | 46.7457 | **47.94× / 14.69×** | 31.5327 | **71.07× / 21.77×** |
-| 20K × 20K | 1742.417 | 767.660 (8 × 2) | Invalid | - | 43.1754 | **40.35× / 17.78×** |
+| 1K × 1K | 0.070 | 1.840 | 0.330 | 0.21× | 0.340 | 0.21× |
+| 5K × 5K | 1.790 | 3.630 | 2.120 | 0.84× | 2.465 | 0.73× |
+| 10K × 10K | 7.145 | 9.455 | 7.785 | 0.92× | 8.985 | 0.80× |
+| 15K × 15K | 15.635 | 23.430 | 16.835 | 0.93× | 20.715 | 0.75× |
+| 17K × 17K | 19.995 | 26.470 | 21.485 | 0.93× | 26.515 | 0.75× |
+| 20K × 20K | 27.865 | 35.380 | 29.830 | 0.93× | 36.535 | 0.76× |
 
-For the reversed-loop CPU implementations at 20K × 20K, CUDA V2 kernel speedup is **92.26×** against sequential reversed (`3983.262 / 43.1754`) and **45.31×** against MPI + OpenMP reversed (`1956.354 / 43.1754`).
-
-For application wall-clock comparison, Linux `real` values are useful because they include the complete CUDA program. The warm-run median excludes the first 1K initialization run.
-
-| Image size | CUDA V1 application median (`real`) | CUDA V2 application median (`real`) | Relative application runtime |
-|---|---:|---:|---|
-| 1K × 1K | 0.482 s (warm runs) | 0.4495 s (warm runs) | V2 is approximately 6.7% faster |
-| 10K × 10K | 15.356 s | 12.465 s | V2 is approximately 18.8% faster |
-| 15K × 15K | 32.900 s | 27.168 s | V2 is approximately 17.4% faster |
-| 17K × 17K | 47.789 s | 33.964 s | V2 is approximately 28.9% faster |
-| 20K × 20K | 71.704 s | 46.805 s | V2 is approximately 34.7% faster |
-
-The sequential and MPI + OpenMP `real` medians from the new 15K/17K benchmark runs are included below. These are full process wall-clock measurements and include MPI startup/teardown for MPI runs.
-
-| Image size | Sequential `real` median | MPI + OpenMP `real` median (8 × 2) | CUDA V1 `real` median | CUDA V2 `real` median |
-|---|---:|---:|---:|---:|
-| 15K × 15K | 24.532 s | 36.883 s | 32.900 s | 27.168 s |
-| 17K × 17K | 31.252 s | 35.690 s | 47.789 s | 33.964 s |
-
-For 15K, CUDA V1 and V2 application runtimes are approximately **1.34×** and **1.11×** the sequential runtime, respectively; both are faster than the MPI application runtime (approximately **1.08×** and **1.36×** speedups over MPI). For 17K, CUDA V1 is slower than both CPU implementations, while CUDA V2 is approximately **1.05× faster** than MPI but remains slightly slower than sequential. This is why kernel-only speedup ratios must not be presented as end-to-end application speedups.
-
-The cross-timing comparison shows that the fastest measured CPU configuration varies with image size. CUDA kernel timings are much shorter than the CPU computation intervals, but application-level comparisons are more nuanced because GPU setup and transfers add substantial overhead. CUDA kernel events should not be directly compared with complete application runtime.
-
-### 20K × 20K benchmark summary
-
-This table summarizes representative 20K × 20K medians already reported in this README. CUDA kernel time and application wall-clock time are different measurements and must not be merged into one speedup calculation.
-
-| Implementation | Computation/kernel median | Application runtime median | Notes |
-|---|---:|---:|---|
-| Sequential, original loop | 1742.417 ms | Not reported | Monotonic-clock elapsed computation |
-| Sequential, reversed loop | 3983.262 ms | Not reported | Reversed traversal reduces spatial locality |
-| MPI + OpenMP, original loop | 767.660 ms (8 × 2) | Not reported | Fastest original-loop configuration reported |
-| MPI + OpenMP, reversed loop | 1960.781 ms (8 × 10) | Not reported | Fastest reversed-loop configuration reported |
-| CUDA Version 1 | Invalid (`0.0000 ms`) | 71.704 s (`real`) | Application completed, but kernel-event timing is invalid |
-| CUDA Version 2 | 43.1754 ms | 46.805 s (`real`) | Texture, constant, and shared-memory version |
-
-The 20K results show the strongest sequential CPU improvement for the original MPI + OpenMP loop layout: the representative MPI median of 767.660 ms is approximately 2.27× faster than the 1742.417 ms sequential median. CUDA Version 2 completed with a 46.805 s median application runtime, while the CUDA Version 1 20K kernel-event result remains unusable.
+The MPI wall-clock column uses the configuration with the fastest internal median for each image size and includes MPI process startup/teardown. On these end-to-end measurements, sequential completes first at each size; the shorter CUDA kernel intervals do not translate into a faster complete application.
 
 ---
 
@@ -682,10 +381,12 @@ The multi-threaded result demonstrates the additional throughput available when 
 
 ## Benchmark Commands
 
+Run one unrecorded warm-up before collecting the ten measured repetitions shown below.
+
 ### Sequential
 
 ```bash
-for i in {1..5}; do
+for i in {1..10}; do
     echo "Sequential Run $i"
     time ./image
 done
@@ -694,12 +395,19 @@ done
 ### MPI + OpenMP
 
 ```bash
-for threads in 2 4 6 8 10; do
-    echo "OMP_NUM_THREADS=$threads"
+for processes in 1 2 4 8; do
+    thread_counts="1 2 4 6 8 10"
+    if [ "$processes" -eq 1 ]; then
+        thread_counts="$thread_counts 16"
+    fi
 
-    for i in {1..5}; do
-        time env OMP_NUM_THREADS=$threads \
-            mpirun -np 8 ./image_parallel
+    for threads in $thread_counts; do
+        echo "MPI processes=$processes, OMP_NUM_THREADS=$threads"
+
+        for i in {1..10}; do
+            time env OMP_NUM_THREADS=$threads \
+                mpirun -np "$processes" ./image_parallel
+        done
     done
 done
 ```
@@ -709,7 +417,7 @@ done
 Version 1:
 
 ```bash
-for i in {1..5}; do
+for i in {1..10}; do
     echo "CUDA Version 1 Run $i"
     time ./image_parallel_cuda
 done
@@ -718,7 +426,7 @@ done
 Version 2:
 
 ```bash
-for i in {1..5}; do
+for i in {1..10}; do
     echo "CUDA Version 2 Run $i"
     time ./image_parallel_cuda2
 done
@@ -756,9 +464,9 @@ The GPU has 16 GiB of VRAM. Large image sizes require substantial memory.
 For a 20K × 20K image:
 
 - Pixel count: 400,000,000.
-- An integer array using 4 bytes per pixel requires approximately 1.6 GB.
+- A grayscale array using 1 byte per pixel requires approximately 400 MB.
 - A floating-point array using 4 bytes per pixel also requires approximately 1.6 GB.
-- An RGB structure containing three 32-bit integers requires 4.8 GB.
+- An RGB structure containing three 1-byte channels requires approximately 1.2 GB.
 
 Multiple input, output, and intermediate arrays can therefore consume substantial GPU memory. CUDA arrays backing texture objects also consume device memory.
 
@@ -772,7 +480,7 @@ For reliable large-image measurements, CUDA API calls and kernel launches should
 
 A successful application message alone does not guarantee that every CUDA allocation, transfer, and kernel completed successfully if errors are not explicitly checked.
 
-The `0.0000 ms` Version 1 results at 20K must not be interpreted as actual zero-time execution.
+Some Version 2 runs in the earlier result file reported `0.000 ms` at 15K and 17K. Those individual zero readings are excluded; valid nonzero timings from the combined dataset are included in the tables.
 
 ## Future Experiments
 
@@ -795,6 +503,6 @@ This project demonstrates how parallelism and memory-access patterns affect imag
 
 MPI + OpenMP provides a substantial improvement over sequential CPU execution for larger images. CUDA offers another approach by offloading computation to the GPU, but its performance depends on memory access patterns, data transfers, and kernel design.
 
-The two CUDA implementations demonstrate that adding texture, constant, and shared memory does not automatically improve every workload. Version 2 is faster for some image sizes and slower for others, making repeated measurements and workload-specific analysis important.
+The benchmark shows that adding texture, constant, and shared memory did not improve this workload: Version 1 had shorter kernel and end-to-end times at every tested size. At 15K and 17K, zero readings from the earlier result file were excluded while valid nonzero timings from the combined data were retained.
 
 The most useful distinction throughout the project is between **computation time**, **GPU kernel execution time**, **complete application wall-clock time (`real`)**, and **CPU time (`user` and `sys`)**. Keeping these measurements separate makes the performance comparisons more meaningful.

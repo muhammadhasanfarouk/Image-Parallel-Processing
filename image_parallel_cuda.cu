@@ -1,5 +1,5 @@
 #ifndef IMAGE_SIZE
-#define IMAGE_SIZE 1000
+#define IMAGE_SIZE 30000
 #endif
 
 #include <stdio.h>
@@ -13,7 +13,7 @@ __device__ int clampValue(int value)
     return max(0, min(255, value));
 }
 
-__global__ void blendKernel(int rows, int cols, int *image1, const int *image2, float alpha)
+__global__ void blendKernel(int rows, int cols, uint8_t *image1, const uint8_t *image2, float alpha)
 {
     int j = blockIdx.x * blockDim.x + threadIdx.x;
     int i = blockIdx.y * blockDim.y + threadIdx.y;
@@ -27,7 +27,7 @@ __global__ void blendKernel(int rows, int cols, int *image1, const int *image2, 
 }
 
 
-__global__ void increaseBrightnessKernel(int rows, int cols, int *image, int amount)
+__global__ void increaseBrightnessKernel(int rows, int cols, uint8_t *image, int amount)
 {
     int j = blockIdx.x * blockDim.x + threadIdx.x;
     int i = blockIdx.y * blockDim.y + threadIdx.y;
@@ -56,7 +56,7 @@ __global__ void increaseBrightnessRGBKernel(int rows, int cols, RGB *image, int 
 }
 
 
-__global__ void RGBtoGreyKernel(int rows, int cols, const RGB *input, int *output)
+__global__ void RGBtoGreyKernel(int rows, int cols, const RGB *input, uint8_t *output)
 {
     int j = blockIdx.x * blockDim.x + threadIdx.x;
     int i = blockIdx.y * blockDim.y + threadIdx.y;
@@ -75,7 +75,7 @@ __global__ void RGBtoGreyKernel(int rows, int cols, const RGB *input, int *outpu
     }
 }
 
-__global__ void blurKernel(int rows, int cols, const int *input, int *output)
+__global__ void blurKernel(int rows, int cols, const uint8_t *input, uint8_t *output)
 {
     int j = blockIdx.x * blockDim.x + threadIdx.x;
     int i = blockIdx.y * blockDim.y + threadIdx.y;
@@ -113,7 +113,7 @@ void initializeImageRGB(int rows, int cols, RGB *image)
     }
 }
 
-void initializeImage2(int rows, int cols, int *image)
+void initializeImage2(int rows, int cols, uint8_t *image)
 {
     for (int i = 0; i < rows * cols; i++)
     {
@@ -131,9 +131,9 @@ typedef struct
     size_t totalPixels;
     float alpha;
     RGB *RGBImage;
-    int *graySource, *grayFromRGB, *blur;
+    uint8_t *graySource, *grayFromRGB, *blur;
     RGB *d_RGBImage;
-    int *d_graySource, *d_grayFromRGB, *d_blur;
+    uint8_t *d_graySource, *d_grayFromRGB, *d_blur;
     dim3 threadsPerBlock, blocksPerGrid;
     cudaEvent_t start, stop;
     float milliseconds;
@@ -147,9 +147,9 @@ int allocateMemory(ImageContext *context)
     context->alpha = 0.5f;
 
     context->RGBImage = (RGB *)malloc(context->totalPixels * sizeof(RGB));
-    context->graySource = (int *)malloc(context->totalPixels * sizeof(int));
-    context->grayFromRGB = (int *)malloc(context->totalPixels * sizeof(int));
-    context->blur = (int *)malloc(context->totalPixels * sizeof(int));
+    context->graySource = (uint8_t *)malloc(context->totalPixels * sizeof(uint8_t));
+    context->grayFromRGB = (uint8_t *)malloc(context->totalPixels * sizeof(uint8_t));
+    context->blur = (uint8_t *)malloc(context->totalPixels * sizeof(uint8_t));
 
     if (!context->RGBImage || !context->graySource || !context->grayFromRGB || !context->blur)
     {
@@ -158,9 +158,9 @@ int allocateMemory(ImageContext *context)
     }
 
     cudaMalloc(&context->d_RGBImage, context->totalPixels * sizeof(RGB));
-    cudaMalloc(&context->d_graySource, context->totalPixels * sizeof(int));
-    cudaMalloc(&context->d_grayFromRGB, context->totalPixels * sizeof(int));
-    cudaMalloc(&context->d_blur, context->totalPixels * sizeof(int));
+    cudaMalloc(&context->d_graySource, context->totalPixels * sizeof(uint8_t));
+    cudaMalloc(&context->d_grayFromRGB, context->totalPixels * sizeof(uint8_t));
+    cudaMalloc(&context->d_blur, context->totalPixels * sizeof(uint8_t));
     return 1;
 }
 
@@ -169,39 +169,59 @@ void initializeImages(ImageContext *context)
     initializeImage2(context->rows, context->cols, context->graySource);
     initializeImageRGB(context->rows, context->cols, context->RGBImage);
 
-    cudaMemcpy(context->d_graySource, context->graySource, context->totalPixels * sizeof(int), cudaMemcpyHostToDevice);
+    cudaMemcpy(context->d_graySource, context->graySource, context->totalPixels * sizeof(uint8_t), cudaMemcpyHostToDevice);
     cudaMemcpy(context->d_RGBImage, context->RGBImage, context->totalPixels * sizeof(RGB), cudaMemcpyHostToDevice);
 }
 
 void processImages(ImageContext *context)
 {
     context->threadsPerBlock = dim3(16, 16);
-    context->blocksPerGrid = dim3(
-        (context->cols + context->threadsPerBlock.x - 1) / context->threadsPerBlock.x,
-        (context->rows + context->threadsPerBlock.y - 1) / context->threadsPerBlock.y);
+    context->blocksPerGrid = dim3((context->cols + context->threadsPerBlock.x - 1) / context->threadsPerBlock.x, (context->rows + context->threadsPerBlock.y - 1) / context->threadsPerBlock.y);
+    cudaEvent_t kernelStart[6], kernelStop[6];
+    for (int i = 0; i < 6; i++)
+    {
+        cudaEventCreate(&kernelStart[i]);
+        cudaEventCreate(&kernelStop[i]);
+    }
 
     cudaEventCreate(&context->start);
     cudaEventCreate(&context->stop);
     cudaEventRecord(context->start);
 
-    increaseBrightnessRGBKernel<<<context->blocksPerGrid, context->threadsPerBlock>>>(
-        context->rows, context->cols, context->d_RGBImage, 50);
-    RGBtoGreyKernel<<<context->blocksPerGrid, context->threadsPerBlock>>>(
-        context->rows, context->cols, context->d_RGBImage, context->d_grayFromRGB);
-    increaseBrightnessKernel<<<context->blocksPerGrid, context->threadsPerBlock>>>(
-        context->rows, context->cols, context->d_grayFromRGB, 50);
-    blendKernel<<<context->blocksPerGrid, context->threadsPerBlock>>>(
-        context->rows, context->cols, context->d_graySource, context->d_grayFromRGB, context->alpha);
-    increaseBrightnessKernel<<<context->blocksPerGrid, context->threadsPerBlock>>>(
-        context->rows, context->cols, context->d_graySource, 50);
-    blurKernel<<<context->blocksPerGrid, context->threadsPerBlock>>>(
-        context->rows, context->cols, context->d_graySource, context->d_blur);
+    cudaEventRecord(kernelStart[0]);
+    increaseBrightnessRGBKernel<<<context->blocksPerGrid, context->threadsPerBlock>>>(context->rows, context->cols, context->d_RGBImage, 50);
+    cudaEventRecord(kernelStop[0]);
+    cudaEventRecord(kernelStart[1]);
+    RGBtoGreyKernel<<<context->blocksPerGrid, context->threadsPerBlock>>>(context->rows, context->cols, context->d_RGBImage, context->d_grayFromRGB);
+    cudaEventRecord(kernelStop[1]);
+    cudaEventRecord(kernelStart[2]);
+    increaseBrightnessKernel<<<context->blocksPerGrid, context->threadsPerBlock>>>(context->rows, context->cols, context->d_grayFromRGB, 50);
+    cudaEventRecord(kernelStop[2]);
+    cudaEventRecord(kernelStart[3]);
+    blendKernel<<<context->blocksPerGrid, context->threadsPerBlock>>>(context->rows, context->cols, context->d_graySource, context->d_grayFromRGB, context->alpha);
+    cudaEventRecord(kernelStop[3]);
+    cudaEventRecord(kernelStart[4]);
+    increaseBrightnessKernel<<<context->blocksPerGrid, context->threadsPerBlock>>>(context->rows, context->cols, context->d_graySource, 50);
+    cudaEventRecord(kernelStop[4]);
+    cudaEventRecord(kernelStart[5]);
+    blurKernel<<<context->blocksPerGrid, context->threadsPerBlock>>>(context->rows, context->cols, context->d_graySource, context->d_blur);
+    cudaEventRecord(kernelStop[5]);
 
     cudaEventRecord(context->stop);
     cudaEventSynchronize(context->stop);
     context->milliseconds = 0.0f;
     cudaEventElapsedTime(&context->milliseconds, context->start, context->stop);
-    printf("Total kernel execution time: %.4f ms\n", context->milliseconds);
+    float kernelMilliseconds = 0.0f;
+    for (int i = 0; i < 6; i++)
+    {
+        float elapsed = 0.0f;
+        cudaEventElapsedTime(&elapsed, kernelStart[i], kernelStop[i]);
+        kernelMilliseconds += elapsed;
+        cudaEventDestroy(kernelStart[i]);
+        cudaEventDestroy(kernelStop[i]);
+    }
+    printf("Process interval: %.4f ms\n", context->milliseconds);
+    printf("Processing kernels only: %.4f ms\n", kernelMilliseconds);
 }
 
 void saveImages(ImageContext *context)
@@ -209,21 +229,21 @@ void saveImages(ImageContext *context)
     char filename[128];
 
     cudaMemcpy(context->RGBImage, context->d_RGBImage, context->totalPixels * sizeof(RGB), cudaMemcpyDeviceToHost);
-    cudaMemcpy(context->grayFromRGB, context->d_grayFromRGB, context->totalPixels * sizeof(int), cudaMemcpyDeviceToHost);
-    cudaMemcpy(context->graySource, context->d_graySource, context->totalPixels * sizeof(int), cudaMemcpyDeviceToHost);
-    cudaMemcpy(context->blur, context->d_blur, context->totalPixels * sizeof(int), cudaMemcpyDeviceToHost);
+    cudaMemcpy(context->grayFromRGB, context->d_grayFromRGB, context->totalPixels * sizeof(uint8_t), cudaMemcpyDeviceToHost);
+    cudaMemcpy(context->graySource, context->d_graySource, context->totalPixels * sizeof(uint8_t), cudaMemcpyDeviceToHost);
+    cudaMemcpy(context->blur, context->d_blur, context->totalPixels * sizeof(uint8_t), cudaMemcpyDeviceToHost);
 
     snprintf(filename, sizeof(filename), "image_parallel_cuda_%dx%d_rgb_brightness.ppm", context->rows, context->cols);
     saveRGB1D(context->rows, context->cols, context->RGBImage, filename);
     snprintf(filename, sizeof(filename), "image_parallel_cuda_%dx%d_grayscale_brightness.pgm", context->rows, context->cols);
-    saveGrayInt1D(context->rows, context->cols, context->grayFromRGB, filename);
+    saveGrayU81D(context->rows, context->cols, context->grayFromRGB, filename);
     snprintf(filename, sizeof(filename), "image_parallel_cuda_%dx%d_blend_brightness.pgm", context->rows, context->cols);
-    saveGrayInt1D(context->rows, context->cols, context->graySource, filename);
+    saveGrayU81D(context->rows, context->cols, context->graySource, filename);
     initializeImage2(context->rows, context->cols, context->graySource);
     snprintf(filename, sizeof(filename), "image_parallel_cuda_%dx%d_second_grayscale.pgm", context->rows, context->cols);
-    saveGrayInt1D(context->rows, context->cols, context->graySource, filename);
+    saveGrayU81D(context->rows, context->cols, context->graySource, filename);
     snprintf(filename, sizeof(filename), "image_parallel_cuda_%dx%d_blur.pgm", context->rows, context->cols);
-    saveGrayInt1D(context->rows, context->cols, context->blur, filename);
+    saveGrayU81D(context->rows, context->cols, context->blur, filename);
 }
 
 void freeMemory(ImageContext *context)

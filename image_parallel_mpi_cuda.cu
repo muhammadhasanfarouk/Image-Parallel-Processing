@@ -14,7 +14,7 @@ __device__ int clampValue(int value)
     return value;
 }
 
-__global__ void blendKernel(int rows, int cols, int *input1, int *input2, int *output, float alpha)
+__global__ void blendKernel(int rows, int cols, const uint8_t *input1, const uint8_t *input2, uint8_t *output, float alpha)
 {
     int j = blockIdx.x * blockDim.x + threadIdx.x;
     int i = blockIdx.y * blockDim.y + threadIdx.y;
@@ -27,7 +27,7 @@ __global__ void blendKernel(int rows, int cols, int *input1, int *input2, int *o
     }
 }
 
-__global__ void increaseBrightnessKernel(int rows, int cols, int *input, int *output, int amount)
+__global__ void increaseBrightnessKernel(int rows, int cols, const uint8_t *input, uint8_t *output, int amount)
 {
     int j = blockIdx.x * blockDim.x + threadIdx.x;
     int i = blockIdx.y * blockDim.y + threadIdx.y;
@@ -55,7 +55,7 @@ __global__ void increaseBrightnessRGBKernel(int rows, int cols, RGB *input, RGB 
     }
 }
 
-__global__ void RGBtoGreyKernel(int rows, int cols, RGB *image, float *gray)
+__global__ void RGBtoGreyKernel(int rows, int cols, const RGB *image, uint8_t *gray)
 {
     float M[3] = {0.299f, 0.587f, 0.114f};
 
@@ -66,13 +66,13 @@ __global__ void RGBtoGreyKernel(int rows, int cols, RGB *image, float *gray)
     {
         int idx = i * cols + j;
 
-        gray[idx] =
+        gray[idx] = (uint8_t)(0.5f +
             M[0] * image[idx].r +
             M[1] * image[idx].g +
-            M[2] * image[idx].b;
+            M[2] * image[idx].b);
     }
 }
-__global__ void blurKernel(int rows, int cols, int *input, int *output)
+__global__ void blurKernel(int rows, int cols, const uint8_t *input, uint8_t *output)
 {
     int j = blockIdx.x * blockDim.x + threadIdx.x;
     int i = blockIdx.y * blockDim.y + threadIdx.y;
@@ -114,7 +114,7 @@ void initializeImageRGB(int rows, int cols, RGB *image)
     }
 }
 
-void initializeImage(int rows, int cols, int *image)
+void initializeImage(int rows, int cols, uint8_t *image)
 {
     for (int i = 0; i < rows * cols; i++)
     {
@@ -125,7 +125,7 @@ void initializeImage(int rows, int cols, int *image)
     }
 }
 
-void displayMatrix(int rows, int cols, int *arr)
+void displayMatrix(int rows, int cols, const uint8_t *arr)
 {
     for (int i = 0; i < rows * cols; i++)
     {
@@ -170,12 +170,12 @@ int main(int argc, char **argv)
     float alpha = 0.5f;
 
     // Host allocations
-    int *image1 = (int *)malloc(totalPixels * sizeof(int));
-    int *image2 = (int *)malloc(totalPixels * sizeof(int));
-    int *image3 = (int *)malloc(totalPixels * sizeof(int));
-    int *blur = (int *)malloc(totalPixels * sizeof(int));
+    uint8_t *image1 = (uint8_t *)malloc(totalPixels * sizeof(uint8_t));
+    uint8_t *image2 = (uint8_t *)malloc(totalPixels * sizeof(uint8_t));
+    uint8_t *image3 = (uint8_t *)malloc(totalPixels * sizeof(uint8_t));
+    uint8_t *blur = (uint8_t *)malloc(totalPixels * sizeof(uint8_t));
 
-    float *gray = (float *)malloc(totalPixels * sizeof(float));
+    uint8_t *gray = (uint8_t *)malloc(totalPixels * sizeof(uint8_t));
 
     RGB *RGBImage1 = (RGB *)malloc(totalPixels * sizeof(RGB));
 
@@ -195,22 +195,22 @@ int main(int argc, char **argv)
     saveRGB1D(rows, cols, RGBImage1, "original.ppm");
 
     // Device allocations
-    int *d_image1, *d_image2, *d_image3, *d_blur;
+    uint8_t *d_image1, *d_image2, *d_image3, *d_blur;
     RGB *d_RGBImage1, *d_RGBOutput;
-    float *d_gray;
+    uint8_t *d_gray;
 
-    CUDA_CHECK(cudaMalloc(&d_image1, totalPixels * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_image2, totalPixels * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_image3, totalPixels * sizeof(int)));
-    CUDA_CHECK(cudaMalloc(&d_blur, totalPixels * sizeof(int)));
+    CUDA_CHECK(cudaMalloc(&d_image1, totalPixels * sizeof(uint8_t)));
+    CUDA_CHECK(cudaMalloc(&d_image2, totalPixels * sizeof(uint8_t)));
+    CUDA_CHECK(cudaMalloc(&d_image3, totalPixels * sizeof(uint8_t)));
+    CUDA_CHECK(cudaMalloc(&d_blur, totalPixels * sizeof(uint8_t)));
     CUDA_CHECK(cudaMalloc(&d_RGBImage1, totalPixels * sizeof(RGB)));
     CUDA_CHECK(cudaMalloc(&d_RGBOutput, totalPixels * sizeof(RGB)));
-    CUDA_CHECK(cudaMalloc(&d_gray, totalPixels * sizeof(float)));
+    CUDA_CHECK(cudaMalloc(&d_gray, totalPixels * sizeof(uint8_t)));
 
     // Copy input images to device global memory
-    CUDA_CHECK(cudaMemcpy(d_image1, image1, totalPixels * sizeof(int), cudaMemcpyHostToDevice));
-    CUDA_CHECK(cudaMemcpy(d_image2, image2, totalPixels * sizeof(int), cudaMemcpyHostToDevice));
-    CUDA_CHECK(cudaMemcpy(d_image3, image3, totalPixels * sizeof(int), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_image1, image1, totalPixels * sizeof(uint8_t), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_image2, image2, totalPixels * sizeof(uint8_t), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(d_image3, image3, totalPixels * sizeof(uint8_t), cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(d_RGBImage1, RGBImage1, totalPixels * sizeof(RGB), cudaMemcpyHostToDevice));
 
     // 2D grid configuration
@@ -228,18 +228,18 @@ int main(int argc, char **argv)
     CUDA_CHECK(cudaDeviceSynchronize());
 
     // Copy results back to host
-    CUDA_CHECK(cudaMemcpy(image1, d_image1, totalPixels * sizeof(int), cudaMemcpyDeviceToHost));
-    CUDA_CHECK(cudaMemcpy(image2, d_image2, totalPixels * sizeof(int), cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(image1, d_image1, totalPixels * sizeof(uint8_t), cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(image2, d_image2, totalPixels * sizeof(uint8_t), cudaMemcpyDeviceToHost));
     CUDA_CHECK(cudaMemcpy(RGBImage1, d_RGBOutput, totalPixels * sizeof(RGB), cudaMemcpyDeviceToHost));
-    CUDA_CHECK(cudaMemcpy(gray, d_gray, totalPixels * sizeof(float), cudaMemcpyDeviceToHost));
-    CUDA_CHECK(cudaMemcpy(blur, d_blur, totalPixels * sizeof(int), cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(gray, d_gray, totalPixels * sizeof(uint8_t), cudaMemcpyDeviceToHost));
+    CUDA_CHECK(cudaMemcpy(blur, d_blur, totalPixels * sizeof(uint8_t), cudaMemcpyDeviceToHost));
 
     // Save results
-    saveGrayInt1D(rows, cols, image1, "blended.pgm");
-    saveGrayInt1D(rows, cols, image2, "brightness.pgm");
+    saveGrayU81D(rows, cols, image1, "blended.pgm");
+    saveGrayU81D(rows, cols, image2, "brightness.pgm");
     saveRGB1D(rows, cols, RGBImage1, "brightness_rgb.ppm");
-    saveGray1D(rows, cols, gray, "grayscale.pgm");
-    saveGrayInt1D(rows, cols, blur, "blur.pgm");
+    saveGrayU81D(rows, cols, gray, "grayscale.pgm");
+    saveGrayU81D(rows, cols, blur, "blur.pgm");
 
     // Free device memory
     CUDA_CHECK(cudaFree(d_image1));

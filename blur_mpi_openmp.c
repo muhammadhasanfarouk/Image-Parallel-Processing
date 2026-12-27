@@ -7,8 +7,8 @@
 #include "image_types.h"
 #include "image_utils.h"
 
-static void blendLocal(int localRows, int cols, const int *image1,
-                       const int *image2, int *image3, float alpha)
+static void blendLocal(int localRows, int cols, const uint8_t *image1,
+                       const uint8_t *image2, uint8_t *image3, float alpha)
 {
 #pragma omp parallel for schedule(static)
     for (int row = 0; row < localRows; row++)
@@ -19,7 +19,7 @@ static void blendLocal(int localRows, int cols, const int *image1,
         }
 }
 
-static void increaseBrightness(int localRows, int cols, int *image)
+static void increaseBrightness(int localRows, int cols, uint8_t *image)
 {
 #pragma omp parallel for schedule(static)
     for (int row = 0; row < localRows; row++)
@@ -47,21 +47,21 @@ static void increaseBrightnessRGB(int localRows, int cols, RGB *image)
         }
 }
 
-static void rgbToGray(int localRows, int cols, const RGB *rgb, float *gray)
+static void rgbToGray(int localRows, int cols, const RGB *rgb, uint8_t *gray)
 {
 #pragma omp parallel for schedule(static)
     for (int row = 0; row < localRows; row++)
         for (int col = 0; col < cols; col++)
         {
             size_t index = (size_t)row * cols + col;
-            gray[index] = 0.299f * rgb[index].r +
-                          0.587f * rgb[index].g +
-                          0.114f * rgb[index].b;
+            gray[index] = (uint8_t)(0.5f + 0.299f * rgb[index].r +
+                                    0.587f * rgb[index].g +
+                                    0.114f * rgb[index].b);
         }
 }
 
 void blurLocal(int rows, int cols,
-int (*input)[cols],int (*output)[cols])
+const uint8_t (*input)[cols], uint8_t (*output)[cols])
 {
 #pragma omp parallel for schedule(static)
     for (int localRow = 0; localRow < rows; localRow++)
@@ -93,20 +93,20 @@ int (*input)[cols],int (*output)[cols])
     }
 }
 
-void exchangeHalos(int rows, int cols, int (*image)[cols],
+void exchangeHalos(int rows, int cols, uint8_t (*image)[cols],
                    int rank, int size)
 {
     int prev = (rank == 0) ? MPI_PROC_NULL : rank - 1;
     int next = (rank == size - 1) ? MPI_PROC_NULL : rank + 1;
 
     MPI_Sendrecv(
-        image[1], cols, MPI_INT, prev, 0,
-        image[rows + 1], cols, MPI_INT, next, 0,
+        image[1], cols, MPI_BYTE, prev, 0,
+        image[rows + 1], cols, MPI_BYTE, next, 0,
         MPI_COMM_WORLD, MPI_STATUS_IGNORE);
 
     MPI_Sendrecv(
-        image[rows], cols, MPI_INT, next, 1,
-        image[0], cols, MPI_INT, prev, 1,
+        image[rows], cols, MPI_BYTE, next, 1,
+        image[0], cols, MPI_BYTE, prev, 1,
         MPI_COMM_WORLD, MPI_STATUS_IGNORE);
 
     if (rank == 0)
@@ -156,11 +156,11 @@ int main(int argc, char **argv)
         nextGlobalRow += processRows;
     }
 
-    int *globalImage1 = NULL;
-    int *globalImage2 = NULL;
-    int *globalImage3 = NULL;
-    int *globalBlur = NULL;
-    float *globalGray = NULL;
+    uint8_t *globalImage1 = NULL;
+    uint8_t *globalImage2 = NULL;
+    uint8_t *globalImage3 = NULL;
+    uint8_t *globalBlur = NULL;
+    uint8_t *globalGray = NULL;
     RGB *globalRGB = NULL;
     if (rank == 0)
     {
@@ -191,13 +191,13 @@ int main(int argc, char **argv)
     }
 
     size_t localPixelCount = (size_t)localRows * cols;
-    int *localImage1 = malloc(localPixelCount * sizeof(*localImage1));
-    int *localImage2 = malloc(localPixelCount * sizeof(*localImage2));
-    int *localImage3 = calloc(localPixelCount, sizeof(*localImage3));
-    int *localBlur = malloc(localPixelCount * sizeof(*localBlur));
-    float *localGray = malloc(localPixelCount * sizeof(*localGray));
+    uint8_t *localImage1 = malloc(localPixelCount * sizeof(*localImage1));
+    uint8_t *localImage2 = malloc(localPixelCount * sizeof(*localImage2));
+    uint8_t *localImage3 = calloc(localPixelCount, sizeof(*localImage3));
+    uint8_t *localBlur = malloc(localPixelCount * sizeof(*localBlur));
+    uint8_t *localGray = malloc(localPixelCount * sizeof(*localGray));
     RGB *localRGB = malloc(localPixelCount * sizeof(*localRGB));
-    int *blurInput = calloc((size_t)(localRows + 2) * cols, sizeof(*blurInput));
+    uint8_t *blurInput = calloc((size_t)(localRows + 2) * cols, sizeof(*blurInput));
     if (!localImage1 || !localImage2 || !localImage3 || !localBlur ||
         !localGray || !localRGB || !blurInput)
     {
@@ -205,10 +205,10 @@ int main(int argc, char **argv)
         MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
     }
 
-    MPI_Scatterv(globalImage1, counts, displacements, MPI_INT,
-                 localImage1, counts[rank], MPI_INT, 0, MPI_COMM_WORLD);
-    MPI_Scatterv(globalImage2, counts, displacements, MPI_INT,
-                 localImage2, counts[rank], MPI_INT, 0, MPI_COMM_WORLD);
+    MPI_Scatterv(globalImage1, counts, displacements, MPI_BYTE,
+                 localImage1, counts[rank], MPI_BYTE, 0, MPI_COMM_WORLD);
+    MPI_Scatterv(globalImage2, counts, displacements, MPI_BYTE,
+                 localImage2, counts[rank], MPI_BYTE, 0, MPI_COMM_WORLD);
 
     int *rgbCounts = malloc((size_t)processCount * sizeof(*rgbCounts));
     int *rgbDisplacements = malloc((size_t)processCount * sizeof(*rgbDisplacements));
@@ -237,10 +237,10 @@ int main(int argc, char **argv)
     memcpy(blurInput + cols, localImage3,
            localPixelCount * sizeof(*localImage3));
 
-    int *firstRow = blurInput + cols;
-    int *lastRow = blurInput + (size_t)localRows * cols;
-    int *topHalo = blurInput;
-    int *bottomHalo = blurInput + (size_t)(localRows + 1) * cols;
+    uint8_t *firstRow = blurInput + cols;
+    uint8_t *lastRow = blurInput + (size_t)localRows * cols;
+    uint8_t *topHalo = blurInput;
+    uint8_t *bottomHalo = blurInput + (size_t)(localRows + 1) * cols;
     if (rank == 0)
         for (int col = 0; col < cols; col++)
             topHalo[col] = firstRow[col];
@@ -250,14 +250,15 @@ int main(int argc, char **argv)
 
     int previousRank = (rank > 0) ? rank - 1 : MPI_PROC_NULL;
     int nextRank = (rank + 1 < processCount) ? rank + 1 : MPI_PROC_NULL;
-    MPI_Sendrecv(firstRow, cols, MPI_INT, previousRank, 0,
-                 bottomHalo, cols, MPI_INT, nextRank, 0,
+    MPI_Sendrecv(firstRow, cols, MPI_BYTE, previousRank, 0,
+                 bottomHalo, cols, MPI_BYTE, nextRank, 0,
                  MPI_COMM_WORLD, MPI_STATUS_IGNORE);
-    MPI_Sendrecv(lastRow, cols, MPI_INT, nextRank, 1,
-                 topHalo, cols, MPI_INT, previousRank, 1,
+    MPI_Sendrecv(lastRow, cols, MPI_BYTE, nextRank, 1,
+                 topHalo, cols, MPI_BYTE, previousRank, 1,
                  MPI_COMM_WORLD, MPI_STATUS_IGNORE);
 
-    blurLocal(localRows, cols, blurInput, localBlur);
+    blurLocal(localRows, cols, (const uint8_t (*)[cols])blurInput,
+              (uint8_t (*)[cols])localBlur);
 
     double localElapsed = MPI_Wtime() - start;
     double maxElapsed;
@@ -270,21 +271,21 @@ int main(int argc, char **argv)
     MPI_Reduce(&localChecksum, &checksum, 1, MPI_LONG_LONG, MPI_SUM,
                0, MPI_COMM_WORLD);
 
-    MPI_Gatherv(localImage1, counts[rank], MPI_INT,
+    MPI_Gatherv(localImage1, counts[rank], MPI_BYTE,
                 rank == 0 ? globalImage1 : NULL, counts, displacements,
-                MPI_INT, 0, MPI_COMM_WORLD);
-    MPI_Gatherv(localImage2, counts[rank], MPI_INT,
+                MPI_BYTE, 0, MPI_COMM_WORLD);
+    MPI_Gatherv(localImage2, counts[rank], MPI_BYTE,
                 rank == 0 ? globalImage2 : NULL, counts, displacements,
-                MPI_INT, 0, MPI_COMM_WORLD);
-    MPI_Gatherv(localImage3, counts[rank], MPI_INT,
+                MPI_BYTE, 0, MPI_COMM_WORLD);
+    MPI_Gatherv(localImage3, counts[rank], MPI_BYTE,
                 rank == 0 ? globalImage3 : NULL, counts, displacements,
-                MPI_INT, 0, MPI_COMM_WORLD);
-    MPI_Gatherv(localBlur, counts[rank], MPI_INT,
+                MPI_BYTE, 0, MPI_COMM_WORLD);
+    MPI_Gatherv(localBlur, counts[rank], MPI_BYTE,
                 rank == 0 ? globalBlur : NULL, counts, displacements,
-                MPI_INT, 0, MPI_COMM_WORLD);
-    MPI_Gatherv(localGray, counts[rank], MPI_FLOAT,
+                MPI_BYTE, 0, MPI_COMM_WORLD);
+    MPI_Gatherv(localGray, counts[rank], MPI_BYTE,
                 rank == 0 ? globalGray : NULL, counts, displacements,
-                MPI_FLOAT, 0, MPI_COMM_WORLD);
+                MPI_BYTE, 0, MPI_COMM_WORLD);
     MPI_Gatherv(localRGB, localPixelCount * sizeof(RGB), MPI_BYTE,
                 rank == 0 ? globalRGB : NULL,
                 rgbCounts, rgbDisplacements, MPI_BYTE,
@@ -295,9 +296,9 @@ int main(int argc, char **argv)
         printf("Execution time: %.3f ms (blur checksum: %lld)\n",
                maxElapsed * 1000.0, checksum);
         saveRGB1D(rows, cols, globalRGB, "original.ppm");
-        saveGrayInt1D(rows, cols, globalImage3, "brightness.pgm");
-        saveGray1D(rows, cols, globalGray, "grayscale.pgm");
-        saveGrayInt1D(rows, cols, globalBlur, "blur.pgm");
+        saveGrayU81D(rows, cols, globalImage3, "brightness.pgm");
+        saveGrayU81D(rows, cols, globalGray, "grayscale.pgm");
+        saveGrayU81D(rows, cols, globalBlur, "blur.pgm");
     }
 
     free(globalImage1);

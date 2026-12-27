@@ -12,7 +12,7 @@
 // Brightness
 // --------------------------------------------------
 
-void increaseBrightnes(int rows, int cols, int (*image)[cols], int amount)
+void increaseBrightnes(int rows, int cols, uint8_t (*image)[cols], int amount)
 {
     for (int i = 0; i < rows; i++)
     {
@@ -40,7 +40,7 @@ void increaseBrightnesRGB(int rows, int cols, RGB (*image)[cols], int amount)
 // Blend
 // --------------------------------------------------
 
-void blend(int rows, int cols, int (*image1)[cols], int (*image2)[cols], float alpha)
+void blend(int rows, int cols, uint8_t (*image1)[cols], uint8_t (*image2)[cols], float alpha)
 {
     for (int i = 0; i < rows; i++)
     {
@@ -55,7 +55,7 @@ void blend(int rows, int cols, int (*image1)[cols], int (*image2)[cols], float a
 // RGB to Gray
 // --------------------------------------------------
 
-void RGBtoGrey(int rows, int cols, RGB (*image)[cols], int (*gray)[cols])
+void RGBtoGrey(int rows, int cols, RGB (*image)[cols], uint8_t (*gray)[cols])
 {
     float M[3] = {0.299f, 0.587f, 0.114f};
 
@@ -72,7 +72,7 @@ void RGBtoGrey(int rows, int cols, RGB (*image)[cols], int (*gray)[cols])
 // Blur
 // --------------------------------------------------
 
-void blur(int rows, int cols, int (*input)[cols], int (*output)[cols])
+void blur(int rows, int cols, const uint8_t (*input)[cols], uint8_t (*output)[cols])
 {
     for (int i = 0; i < rows; i++)
     {
@@ -115,7 +115,7 @@ void initializeImageRGB(int rows, int cols, RGB (*image)[cols])
     for (int i = 0; i < rows; i++)
     {
         for (int j = 0; j < cols; j++)
-        {
+        {z
             image[i][j].r = (i + j) % 256;
             image[i][j].g = (i * 2 + j) % 256;
             image[i][j].b = (i + j * 2) % 256;
@@ -123,7 +123,7 @@ void initializeImageRGB(int rows, int cols, RGB (*image)[cols])
     }
 }
 
-void initializeImage(int rows, int cols, int (*image)[cols])
+void initializeImage(int rows, int cols, uint8_t (*image)[cols])
 {
     for (int i = 0; i < rows; i++)
     {
@@ -132,7 +132,7 @@ void initializeImage(int rows, int cols, int (*image)[cols])
     }
 }
 
-void initializeImage2(int rows, int cols, int (*image)[cols])
+void initializeImage2(int rows, int cols, uint8_t (*image)[cols])
 {
     for (int i = 0; i < rows; i++)
     {
@@ -150,29 +150,29 @@ typedef struct
     int rows, cols;
     float alpha;
     RGB *RGBImage;
-    int *grayFromRGB, *graySource, *blurImage;
+    uint8_t *grayFromRGB, *graySource, *blurImage;
 } ImageContext;
 
 void allocateMemory(ImageContext *context)
 {
     context->RGBImage = malloc(context->rows * sizeof(RGB[context->cols]));
-    context->grayFromRGB = malloc(context->rows * sizeof(int[context->cols]));
-    context->graySource = malloc(context->rows * sizeof(int[context->cols]));
-    context->blurImage = malloc(context->rows * sizeof(int[context->cols]));
+    context->grayFromRGB = malloc(context->rows * sizeof(uint8_t[context->cols]));
+    context->graySource = malloc(context->rows * sizeof(uint8_t[context->cols]));
+    context->blurImage = malloc(context->rows * sizeof(uint8_t[context->cols]));
 }
 
 void initializeImages(ImageContext *context)
 {
-    initializeImage2(context->rows, context->cols, (int (*)[context->cols])context->graySource);
+    initializeImage2(context->rows, context->cols, (uint8_t (*)[context->cols])context->graySource);
     initializeImageRGB(context->rows, context->cols, (RGB (*)[context->cols])context->RGBImage);
 }
 
 void processImages(ImageContext *context)
 {
     RGB (*RGBImage)[context->cols] = (RGB (*)[context->cols])context->RGBImage;
-    int (*grayFromRGB)[context->cols] = (int (*)[context->cols])context->grayFromRGB;
-    int (*graySource)[context->cols] = (int (*)[context->cols])context->graySource;
-    int (*blurImage)[context->cols] = (int (*)[context->cols])context->blurImage;
+    uint8_t (*grayFromRGB)[context->cols] = (uint8_t (*)[context->cols])context->grayFromRGB;
+    uint8_t (*graySource)[context->cols] = (uint8_t (*)[context->cols])context->graySource;
+    uint8_t (*blurImage)[context->cols] = (uint8_t (*)[context->cols])context->blurImage;
     struct timespec start, end;
     clock_gettime(CLOCK_MONOTONIC, &start);
 
@@ -196,14 +196,14 @@ void saveImages(ImageContext *context)
     snprintf(filename, sizeof(filename), "image_%dx%d_rgb_brightness.ppm", context->rows, context->cols);
     saveRGB(context->rows, context->cols, (RGB (*)[context->cols])context->RGBImage, filename);
     snprintf(filename, sizeof(filename), "image_%dx%d_grayscale_brightness.pgm", context->rows, context->cols);
-    saveGrayInt(context->rows, context->cols, (int (*)[context->cols])context->grayFromRGB, filename);
+    saveGrayU8(context->rows, context->cols, (uint8_t (*)[context->cols])context->grayFromRGB, filename);
     snprintf(filename, sizeof(filename), "image_%dx%d_blend_brightness.pgm", context->rows, context->cols);
-    saveGrayInt(context->rows, context->cols, (int (*)[context->cols])context->graySource, filename);
-    initializeImage2(context->rows, context->cols, (int (*)[context->cols])context->graySource);
+    saveGrayU8(context->rows, context->cols, (uint8_t (*)[context->cols])context->graySource, filename);
+    initializeImage2(context->rows, context->cols, (uint8_t (*)[context->cols])context->graySource);
     snprintf(filename, sizeof(filename), "image_%dx%d_second_grayscale.pgm", context->rows, context->cols);
-    saveGrayInt(context->rows, context->cols, (int (*)[context->cols])context->graySource, filename);
+    saveGrayU8(context->rows, context->cols, (uint8_t (*)[context->cols])context->graySource, filename);
     snprintf(filename, sizeof(filename), "image_%dx%d_blur.pgm", context->rows, context->cols);
-    saveGrayInt(context->rows, context->cols, (int (*)[context->cols])context->blurImage, filename);
+    saveGrayU8(context->rows, context->cols, (uint8_t (*)[context->cols])context->blurImage, filename);
 }
 
 void freeMemory(ImageContext *context)

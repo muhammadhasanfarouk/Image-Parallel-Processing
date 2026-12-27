@@ -7,8 +7,8 @@
 #include "image_types.h"
 #include "image_utils.h"
 
-static void initializeImages(int rows, int cols, int *image1, int *image2,
-                             int *image3, RGB *rgbImage)
+static void initializeImages(int rows, int cols, uint8_t *image1, uint8_t *image2,
+                             uint8_t *image3, RGB *rgbImage)
 {
     for (int row = 0; row < rows; row++)
     {
@@ -25,8 +25,8 @@ static void initializeImages(int rows, int cols, int *image1, int *image2,
     }
 }
 
-static void blendImages(int rows, int cols, const int *image1,
-                        const int *image2, int *image3, float alpha)
+static void blendImages(int rows, int cols, const uint8_t *image1,
+                        const uint8_t *image2, uint8_t *image3, float alpha)
 {
     for (int row = 0; row < rows; row++)
         for (int col = 0; col < cols; col++)
@@ -36,7 +36,7 @@ static void blendImages(int rows, int cols, const int *image1,
         }
 }
 
-static void increaseBrightness(int rows, int cols, int *image)
+static void increaseBrightness(int rows, int cols, uint8_t *image)
 {
     size_t pixelCount = (size_t)rows * cols;
     for (size_t i = 0; i < pixelCount; i++)
@@ -58,16 +58,16 @@ static void increaseBrightnessRGB(int rows, int cols, RGB *image)
     }
 }
 
-static void rgbToGray(int rows, int cols, const RGB *rgb, float *gray)
+static void rgbToGray(int rows, int cols, const RGB *rgb, uint8_t *gray)
 {
     size_t pixelCount = (size_t)rows * cols;
     for (size_t i = 0; i < pixelCount; i++)
-        gray[i] = 0.299f * rgb[i].r +
-                  0.587f * rgb[i].g +
-                  0.114f * rgb[i].b;
+        gray[i] = (uint8_t)(0.5f + 0.299f * rgb[i].r +
+                            0.587f * rgb[i].g +
+                            0.114f * rgb[i].b);
 }
 
-static void blur3x3(int rows, int cols, const int *input, int *output)
+static void blur3x3(int rows, int cols, const uint8_t *input, uint8_t *output)
 {
     for (int row = 0; row < rows; row++)
     {
@@ -111,17 +111,17 @@ int main(int argc, char **argv)
     }
 
     size_t pixelCount = (size_t)rows * cols;
-    if (pixelCount > (size_t)-1 / sizeof(int))
+    if (pixelCount > (size_t)-1 / sizeof(RGB))
     {
         fprintf(stderr, "Image size is too large.\n");
         return EXIT_FAILURE;
     }
 
-    int *image1 = malloc(pixelCount * sizeof(*image1));
-    int *image2 = malloc(pixelCount * sizeof(*image2));
-    int *image3 = malloc(pixelCount * sizeof(*image3));
-    int *blur = malloc(pixelCount * sizeof(*blur));
-    float *gray = malloc(pixelCount * sizeof(*gray));
+    uint8_t *image1 = malloc(pixelCount * sizeof(*image1));
+    uint8_t *image2 = malloc(pixelCount * sizeof(*image2));
+    uint8_t *image3 = malloc(pixelCount * sizeof(*image3));
+    uint8_t *blur = malloc(pixelCount * sizeof(*blur));
+    uint8_t *gray = malloc(pixelCount * sizeof(*gray));
     RGB *rgbImage = malloc(pixelCount * sizeof(*rgbImage));
     if (!image1 || !image2 || !image3 || !blur || !gray || !rgbImage)
     {
@@ -178,9 +178,9 @@ int main(int argc, char **argv)
     printf("Elapsed: %.3f ms (blur checksum: %lld)\n", elapsedMs, checksum);
 
     saveRGB1D(rows, cols, rgbImage, "original.ppm");
-    saveGrayInt1D(rows, cols, image3, "brightness.pgm");
-    saveGray1D(rows, cols, gray, "grayscale.pgm");
-    saveGrayInt1D(rows, cols, blur, "blur.pgm");
+    saveGrayU81D(rows, cols, image3, "brightness.pgm");
+    saveGrayU81D(rows, cols, gray, "grayscale.pgm");
+    saveGrayU81D(rows, cols, blur, "blur.pgm");
 
     free(image1);
     free(image2);

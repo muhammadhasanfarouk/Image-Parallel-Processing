@@ -1,10 +1,12 @@
 #ifndef IMAGE_TYPES_H
 #define IMAGE_TYPES_H
 
+#include <stdint.h>
+
 typedef struct {
-    int r;
-    int g;
-    int b;
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
 } RGB;
 
 #endif

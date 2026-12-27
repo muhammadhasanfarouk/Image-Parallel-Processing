@@ -4,7 +4,7 @@
 #include <mpi.h>
 #include "image_utils.h"
 
-void increaseBrightnes(int rows, int cols, int (*image)[cols])
+void increaseBrightnes(int rows, int cols, uint8_t (*image)[cols])
 {
     #pragma omp parallel for
     for (int i = 0; i < rows; i++)
@@ -37,9 +37,9 @@ void increaseBrightnesRGB(int rows, int cols, RGB (*image)[cols])
 }
 
 void blend(int rows, int cols,
-           int (*image1)[cols],
-           int (*image2)[cols],
-           int (*image3)[cols],
+           const uint8_t (*image1)[cols],
+           const uint8_t (*image2)[cols],
+           uint8_t (*image3)[cols],
            float alpha)
 {
     #pragma omp parallel for
@@ -55,8 +55,8 @@ void blend(int rows, int cols,
 }
 
 void RGBtoGrey(int rows, int cols,
-               RGB (*image)[cols],
-               float (*gray)[cols])
+               const RGB (*image)[cols],
+               uint8_t (*gray)[cols])
 {
     float M[3] = {0.299f, 0.587f, 0.114f};
 
@@ -65,10 +65,10 @@ void RGBtoGrey(int rows, int cols,
     {
         for (int j = 0; j < cols; j++)
         {
-            gray[i][j] =
+            gray[i][j] = (uint8_t)(0.5f +
                 M[0] * image[i][j].r +
                 M[1] * image[i][j].g +
-                M[2] * image[i][j].b;
+                M[2] * image[i][j].b);
         }
     }
 }
@@ -127,15 +127,15 @@ int main(int argc, char **argv)
     int localRows = rows / size;
 
     /* Full images exist only on rank 0. */
-    int (*image1)[cols] = NULL;
-    int (*image2)[cols] = NULL;
-    int (*image3)[cols] = NULL;
+    uint8_t (*image1)[cols] = NULL;
+    uint8_t (*image2)[cols] = NULL;
+    uint8_t (*image3)[cols] = NULL;
 
     RGB (*RGBImage1)[cols] = NULL;
     RGB (*RGBImage2)[cols] = NULL;
 
-    float (*gray1)[cols] = NULL;
-    float (*gray2)[cols] = NULL;
+    uint8_t (*gray1)[cols] = NULL;
+    uint8_t (*gray2)[cols] = NULL;
 
     if (rank == 0)
     {
@@ -167,13 +167,13 @@ int main(int argc, char **argv)
     }
 
     /* Local image blocks allocated by every process. */
-    int (*localImage1)[cols] =
+    uint8_t (*localImage1)[cols] =
         malloc((size_t)localRows * sizeof(*localImage1));
 
-    int (*localImage2)[cols] =
+    uint8_t (*localImage2)[cols] =
         malloc((size_t)localRows * sizeof(*localImage2));
 
-    int (*localImage3)[cols] =
+    uint8_t (*localImage3)[cols] =
         malloc((size_t)localRows * sizeof(*localImage3));
 
     RGB (*localRGB1)[cols] =
@@ -182,10 +182,10 @@ int main(int argc, char **argv)
     RGB (*localRGB2)[cols] =
         malloc((size_t)localRows * sizeof(*localRGB2));
 
-    float (*localGray1)[cols] =
+    uint8_t (*localGray1)[cols] =
         malloc((size_t)localRows * sizeof(*localGray1));
 
-    float (*localGray2)[cols] =
+    uint8_t (*localGray2)[cols] =
         malloc((size_t)localRows * sizeof(*localGray2));
 
     if (!localImage1 || !localImage2 || !localImage3 ||
@@ -198,14 +198,14 @@ int main(int argc, char **argv)
 
     /*
        Scatter grayscale images.
-       Each process receives localRows * cols integers.
+       Each process receives localRows * cols bytes.
     */
-    MPI_Scatter(image1, localRows * cols, MPI_INT,
-                localImage1, localRows * cols, MPI_INT,
+    MPI_Scatter(image1, localRows * cols, MPI_BYTE,
+                localImage1, localRows * cols, MPI_BYTE,
                 0, MPI_COMM_WORLD);
 
-    MPI_Scatter(image2, localRows * cols, MPI_INT,
-                localImage2, localRows * cols, MPI_INT,
+    MPI_Scatter(image2, localRows * cols, MPI_BYTE,
+                localImage2, localRows * cols, MPI_BYTE,
                 0, MPI_COMM_WORLD);
 
     /*
@@ -248,8 +248,8 @@ int main(int argc, char **argv)
                MPI_MAX, 0, MPI_COMM_WORLD);
 
     /* Collect processed results on root. */
-    MPI_Gather(localImage3, localRows * cols, MPI_INT,
-               image3, localRows * cols, MPI_INT,
+    MPI_Gather(localImage3, localRows * cols, MPI_BYTE,
+               image3, localRows * cols, MPI_BYTE,
                0, MPI_COMM_WORLD);
 
     MPI_Gather(localRGB1, rgbCount, MPI_BYTE,
@@ -260,12 +260,12 @@ int main(int argc, char **argv)
                RGBImage2, rgbCount, MPI_BYTE,
                0, MPI_COMM_WORLD);
 
-    MPI_Gather(localGray1, localRows * cols, MPI_FLOAT,
-               gray1, localRows * cols, MPI_FLOAT,
+    MPI_Gather(localGray1, localRows * cols, MPI_BYTE,
+               gray1, localRows * cols, MPI_BYTE,
                0, MPI_COMM_WORLD);
 
-    MPI_Gather(localGray2, localRows * cols, MPI_FLOAT,
-               gray2, localRows * cols, MPI_FLOAT,
+    MPI_Gather(localGray2, localRows * cols, MPI_BYTE,
+               gray2, localRows * cols, MPI_BYTE,
                0, MPI_COMM_WORLD);
 
     /* Only root saves the complete images. */
@@ -273,7 +273,7 @@ int main(int argc, char **argv)
     {
         printf("Execution time: %.3f ms\n", maxTime * 1000.0);
 
-        saveGrayInt(rows, cols, image3,
+        saveGrayU8(rows, cols, image3,
                     "blend_brightness_parallel.pgm");
 
         saveRGB(rows, cols, RGBImage1,
@@ -282,10 +282,10 @@ int main(int argc, char **argv)
         saveRGB(rows, cols, RGBImage2,
                 "colord2_brightness_parallel.ppm");
 
-        saveGray(rows, cols, gray1,
+        saveGrayU8(rows, cols, gray1,
                  "colord1_grayscale_parallel.pgm");
 
-        saveGray(rows, cols, gray2,
+        saveGrayU8(rows, cols, gray2,
                  "colord2_grayscale_parallel.pgm");
     }
 

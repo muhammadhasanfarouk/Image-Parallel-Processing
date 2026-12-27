@@ -1,0 +1,20 @@
+[1798146583.633199277] quc:rank0.psm3_sysfs_init: Max /sys/class/net device count (32) reached: Skipping wlp3s0
+Execution time: 9.326 ms
+[1798146585.454546955] quc:rank0.psm3_sysfs_init: Max /sys/class/net device count (32) reached: Skipping wlp3s0
+Execution time: 9.068 ms
+[1798146587.265582556] quc:rank0.psm3_sysfs_init: Max /sys/class/net device count (32) reached: Skipping wlp3s0
+Execution time: 9.928 ms
+[1798146589.084190785] quc:rank0.psm3_sysfs_init: Max /sys/class/net device count (32) reached: Skipping wlp3s0
+Execution time: 8.728 ms
+[1798146590.891150395] quc:rank0.psm3_sysfs_init: Max /sys/class/net device count (32) reached: Skipping wlp3s0
+Execution time: 9.101 ms
+[1798146592.697391531] quc:rank0.psm3_sysfs_init: Max /sys/class/net device count (32) reached: Skipping wlp3s0
+Execution time: 9.315 ms
+[1798146594.502780020] quc:rank0.psm3_sysfs_init: Max /sys/class/net device count (32) reached: Skipping wlp3s0
+Execution time: 9.223 ms
+[1798146596.313885432] quc:rank0.psm3_sysfs_init: Max /sys/class/net device count (32) reached: Skipping wlp3s0
+Execution time: 9.266 ms
+[1798146598.117609935] quc:rank0.psm3_sysfs_init: Max /sys/class/net device count (32) reached: Skipping wlp3s0
+Execution time: 9.207 ms
+[1798146599.921862668] quc:rank0.psm3_sysfs_init: Max /sys/class/net device count (32) reached: Skipping wlp3s0
+Execution time: 9.126 ms

@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <errno.h>
+#include <sys/stat.h>
 
 #include "image_utils.h"
 
@@ -56,11 +58,7 @@ static int readToken(FILE *file, char *buffer, int maxLength)
     return 1;
 }
 
-static int readPNMHeader(
-    const char *filename,
-    int *rows,
-    int *cols,
-    int expectedType)
+static int readPNMHeader(const char *filename, int *rows, int *cols, int expectedType)
 {
     FILE *file = fopen(filename, "rb");
 
@@ -119,6 +117,29 @@ static unsigned char clampPixel(int value)
     return (unsigned char)value;
 }
 
+static FILE *openImageOutput(const char *filename)
+{
+    if (mkdir("images", 0777) != 0 && errno != EEXIST)
+    {
+        perror("mkdir images");
+        return NULL;
+    }
+
+    char path[1024];
+    int pathLength = snprintf(path, sizeof(path), "images/%s", filename);
+    if (pathLength < 0 || (size_t)pathLength >= sizeof(path))
+    {
+        fprintf(stderr, "Image output path is too long: %s\n", filename);
+        return NULL;
+    }
+
+    FILE *file = fopen(path, "wb");
+    if (!file)
+        perror(path);
+
+    return file;
+}
+
 /* =========================
    Header reading
    ========================= */
@@ -139,11 +160,7 @@ int readPPMHeader(const char *filename, int *rows, int *cols)
 
 #ifndef __CUDACC__
 
-int loadPGM(
-    const char *filename,
-    int rows,
-    int cols,
-    int (*image)[cols])
+int loadPGM(const char *filename, int rows, int cols, uint8_t (*image)[cols])
 {
     FILE *file = fopen(filename, "rb");
 
@@ -201,7 +218,7 @@ int loadPGM(
                 return 0;
             }
 
-            image[i][j] = pixel;
+            image[i][j] = (uint8_t)pixel;
         }
     }
 
@@ -209,11 +226,7 @@ int loadPGM(
     return 1;
 }
 
-int loadPPM(
-    const char *filename,
-    int rows,
-    int cols,
-    RGB (*image)[cols])
+int loadPPM(const char *filename, int rows, int cols, RGB (*image)[cols])
 {
     FILE *file = fopen(filename, "rb");
 
@@ -287,13 +300,9 @@ int loadPPM(
    Saving 2D images (CPU)
    ========================= */
 
-void saveRGB(
-    int rows,
-    int cols,
-    RGB (*image)[cols],
-    const char *filename)
+void saveRGB(int rows, int cols, RGB (*image)[cols], const char *filename)
 {
-    FILE *file = fopen(filename, "wb");
+    FILE *file = openImageOutput(filename);
 
     if (!file)
         return;
@@ -316,14 +325,9 @@ void saveRGB(
 
     fclose(file);
 }
-
-void saveGrayInt(
-    int rows,
-    int cols,
-    int (*image)[cols],
-    const char *filename)
+void saveGrayU8(int rows, int cols, uint8_t (*image)[cols], const char *filename)
 {
-    FILE *file = fopen(filename, "wb");
+    FILE *file = openImageOutput(filename);
 
     if (!file)
         return;
@@ -331,46 +335,7 @@ void saveGrayInt(
     fprintf(file, "P5\n%d %d\n255\n", cols, rows);
 
     for (int i = 0; i < rows; i++)
-    {
-        for (int j = 0; j < cols; j++)
-        {
-            unsigned char pixel = clampPixel(image[i][j]);
-            fwrite(&pixel, 1, 1, file);
-        }
-    }
-
-    fclose(file);
-}
-
-void saveGray(
-    int rows,
-    int cols,
-    float (*image)[cols],
-    const char *filename)
-{
-    FILE *file = fopen(filename, "wb");
-
-    if (!file)
-        return;
-
-    fprintf(file, "P5\n%d %d\n255\n", cols, rows);
-
-    for (int i = 0; i < rows; i++)
-    {
-        for (int j = 0; j < cols; j++)
-        {
-            float value = image[i][j];
-
-            if (value < 0.0f)
-                value = 0.0f;
-
-            if (value > 255.0f)
-                value = 255.0f;
-
-            unsigned char pixel = (unsigned char)(value + 0.5f);
-            fwrite(&pixel, 1, 1, file);
-        }
-    }
+        fwrite(image[i], sizeof(*image[i]), cols, file);
 
     fclose(file);
 }
@@ -381,13 +346,9 @@ void saveGray(
    Saving 1D images (CUDA)
    ========================= */
 
-void saveRGB1D(
-    int rows,
-    int cols,
-    RGB *image,
-    const char *filename)
+void saveRGB1D(int rows, int cols, RGB *image, const char *filename)
 {
-    FILE *file = fopen(filename, "wb");
+    FILE *file = openImageOutput(filename);
 
     if (!file)
         return;
@@ -408,54 +369,15 @@ void saveRGB1D(
     fclose(file);
 }
 
-void saveGrayInt1D(
-    int rows,
-    int cols,
-    int *image,
-    const char *filename)
+void saveGrayU81D(int rows, int cols, uint8_t *image, const char *filename)
 {
-    FILE *file = fopen(filename, "wb");
+    FILE *file = openImageOutput(filename);
 
     if (!file)
         return;
 
     fprintf(file, "P5\n%d %d\n255\n", cols, rows);
-
-    for (int i = 0; i < rows * cols; i++)
-    {
-        unsigned char pixel = clampPixel(image[i]);
-        fwrite(&pixel, 1, 1, file);
-    }
-
-    fclose(file);
-}
-
-void saveGray1D(
-    int rows,
-    int cols,
-    float *image,
-    const char *filename)
-{
-    FILE *file = fopen(filename, "wb");
-
-    if (!file)
-        return;
-
-    fprintf(file, "P5\n%d %d\n255\n", cols, rows);
-
-    for (int i = 0; i < rows * cols; i++)
-    {
-        float value = image[i];
-
-        if (value < 0.0f)
-            value = 0.0f;
-
-        if (value > 255.0f)
-            value = 255.0f;
-
-        unsigned char pixel = (unsigned char)(value + 0.5f);
-        fwrite(&pixel, 1, 1, file);
-    }
+    fwrite(image, sizeof(*image), (size_t)rows * cols, file);
 
     fclose(file);
 }

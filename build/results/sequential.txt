@@ -1,0 +1,10 @@
+Elapsed: 9.491 ms
+Elapsed: 9.424 ms
+Elapsed: 9.310 ms
+Elapsed: 9.119 ms
+Elapsed: 9.450 ms
+Elapsed: 10.824 ms
+Elapsed: 10.783 ms
+Elapsed: 10.608 ms
+Elapsed: 10.002 ms
+Elapsed: 9.904 ms

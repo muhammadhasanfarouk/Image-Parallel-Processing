@@ -12,18 +12,16 @@ extern "C" {
 #ifndef __CUDACC__
 
 void saveRGB(int rows, int cols, RGB (*image)[cols], const char *filename);
-void saveGrayInt(int rows, int cols, int (*image)[cols], const char *filename);
-void saveGray(int rows, int cols, float (*image)[cols], const char *filename);
+void saveGrayU8(int rows, int cols, uint8_t (*image)[cols], const char *filename);
 
-int loadPGM(const char *filename, int rows, int cols, int (*image)[cols]);
+int loadPGM(const char *filename, int rows, int cols, uint8_t (*image)[cols]);
 int loadPPM(const char *filename, int rows, int cols, RGB (*image)[cols]);
 
 #endif
 
 // 1D functions (CUDA and CPU)
 void saveRGB1D(int rows, int cols, RGB *image, const char *filename);
-void saveGrayInt1D(int rows, int cols, int *image, const char *filename);
-void saveGray1D(int rows, int cols, float *image, const char *filename);
+void saveGrayU81D(int rows, int cols, uint8_t *image, const char *filename);
 
 int readPGMHeader(const char *filename, int *rows, int *cols);
 int readPPMHeader(const char *filename, int *rows, int *cols);

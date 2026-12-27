@@ -10,7 +10,7 @@
 #include <string.h>
 #include "image_utils.h"
 
-void increaseBrightnes(int rows, int cols, int (*image)[cols], int amount)
+void increaseBrightnes(int rows, int cols, uint8_t (*image)[cols], int amount)
 {
 #pragma omp parallel for schedule(static)
     for (int i = 0; i < rows; i++)
@@ -36,7 +36,7 @@ void increaseBrightnesRGB(int rows, int cols, RGB (*image)[cols], int amount)
     }
 }
 
-void blend(int rows, int cols, int (*image1)[cols], int (*image2)[cols], float alpha)
+void blend(int rows, int cols, uint8_t (*image1)[cols], uint8_t (*image2)[cols], float alpha)
 {
 #pragma omp parallel for schedule(static)
     for (int i = 0; i < rows; i++)
@@ -56,7 +56,7 @@ void blend(int rows, int cols, int (*image1)[cols], int (*image2)[cols], float a
     // }
 }
 
-void RGBtoGrey(int rows, int cols, RGB (*image)[cols], int (*gray)[cols])
+void RGBtoGrey(int rows, int cols, RGB (*image)[cols], uint8_t (*gray)[cols])
 {
     float M[3] = {0.299f, 0.587f, 0.114f};
 
@@ -65,11 +65,7 @@ void RGBtoGrey(int rows, int cols, RGB (*image)[cols], int (*gray)[cols])
     {
         for (int j = 0; j < cols; j++)
         {
-            gray[i][j] = (int)roundf(
-                M[0] * image[i][j].r +
-                M[1] * image[i][j].g +
-                M[2] * image[i][j].b
-            );
+            gray[i][j] = (int)roundf(M[0] * image[i][j].r + M[1] * image[i][j].g + M[2] * image[i][j].b);
         }
     }
 }
@@ -78,39 +74,31 @@ void RGBtoGrey(int rows, int cols, RGB (*image)[cols], int (*gray)[cols])
 // MPI Halo Exchange
 // --------------------------------------------------
 
-void exchangeHalos(int rows, int cols, int (*image)[cols], int *topHalo, int *bottomHalo, int rank, int size)
+void exchangeHalos(int rows, int cols, uint8_t (*image)[cols], uint8_t *topHalo, uint8_t *bottomHalo, int rank, int size)
 {
     int prev = (rank == 0) ? MPI_PROC_NULL : rank - 1;
     int next = (rank == size - 1) ? MPI_PROC_NULL : rank + 1;
 
     // Send first row to previous rank, receive next rank's first row.
-    MPI_Sendrecv(
-        image[0], cols, MPI_INT, prev, 0,
-        bottomHalo, cols, MPI_INT, next, 0,
-        MPI_COMM_WORLD, MPI_STATUS_IGNORE
-    );
+    MPI_Sendrecv(image[0], cols, MPI_BYTE, prev, 0, bottomHalo, cols, MPI_BYTE, next, 0, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
 
     // Send last row to next rank, receive previous rank's last row.
-    MPI_Sendrecv(
-        image[rows - 1], cols, MPI_INT, next, 1,
-        topHalo, cols, MPI_INT, prev, 1,
-        MPI_COMM_WORLD, MPI_STATUS_IGNORE
-    );
+    MPI_Sendrecv(image[rows - 1], cols, MPI_BYTE, next, 1, topHalo, cols, MPI_BYTE, prev, 1, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
 
     // Replicate the physical top boundary.
     if (rank == 0)
-        memcpy(topHalo, image[0], cols * sizeof(int));
+        memcpy(topHalo, image[0], cols * sizeof(*topHalo));
 
     // Replicate the physical bottom boundary.
     if (rank == size - 1)
-        memcpy(bottomHalo, image[rows - 1], cols * sizeof(int));
+        memcpy(bottomHalo, image[rows - 1], cols * sizeof(*bottomHalo));
 }
 
 // --------------------------------------------------
 // Blur
 // --------------------------------------------------
 
-void blurLocal(int rows, int cols, int (*input)[cols], int (*output)[cols], int *topHalo, int *bottomHalo)
+void blurLocal(int rows, int cols, const uint8_t (*input)[cols], uint8_t (*output)[cols], const uint8_t *topHalo, const uint8_t *bottomHalo)
 {
 #pragma omp parallel for schedule(static)
     for (int i = 0; i < rows; i++)
@@ -165,7 +153,7 @@ void initializeImageRGB(int rows, int cols, RGB (*image)[cols])
     }
 }
 
-void initializeImage(int rows, int cols, int (*image)[cols])
+void initializeImage(int rows, int cols, uint8_t (*image)[cols])
 {
     for (int i = 0; i < rows; i++)
     {
@@ -174,7 +162,7 @@ void initializeImage(int rows, int cols, int (*image)[cols])
     }
 }
 
-void initializeImage2(int rows, int cols, int (*image)[cols])
+void initializeImage2(int rows, int cols, uint8_t (*image)[cols])
 {
     for (int i = 0; i < rows; i++)
     {
@@ -192,9 +180,9 @@ typedef struct
     int rows, cols, localRows, rank, size;
     float alpha;
     RGB *RGBImage, *localRGB;
-    int *grayFromRGB, *graySource, *blurImage;
-    int *localGrayFromRGB, *localGraySource, *localBlur;
-    int *topHalo, *bottomHalo;
+    uint8_t *grayFromRGB, *graySource, *blurImage;
+    uint8_t *localGrayFromRGB, *localGraySource, *localBlur;
+    uint8_t *topHalo, *bottomHalo;
     double maxTime;
 } ImageContext;
 
@@ -205,25 +193,25 @@ void allocateMemory(ImageContext *context)
     if (context->rank == 0)
     {
         context->RGBImage = malloc(pixelCount * sizeof(RGB));
-        context->grayFromRGB = malloc(pixelCount * sizeof(int));
-        context->graySource = malloc(pixelCount * sizeof(int));
-        context->blurImage = malloc(pixelCount * sizeof(int));
+        context->grayFromRGB = malloc(pixelCount * sizeof(uint8_t));
+        context->graySource = malloc(pixelCount * sizeof(uint8_t));
+        context->blurImage = malloc(pixelCount * sizeof(uint8_t));
     }
 
     size_t localPixelCount = (size_t)context->localRows * context->cols;
     context->localRGB = malloc(localPixelCount * sizeof(RGB));
-    context->localGrayFromRGB = malloc(localPixelCount * sizeof(int));
-    context->localGraySource = malloc(localPixelCount * sizeof(int));
-    context->localBlur = malloc(localPixelCount * sizeof(int));
-    context->topHalo = malloc(context->cols * sizeof(int));
-    context->bottomHalo = malloc(context->cols * sizeof(int));
+    context->localGrayFromRGB = malloc(localPixelCount * sizeof(uint8_t));
+    context->localGraySource = malloc(localPixelCount * sizeof(uint8_t));
+    context->localBlur = malloc(localPixelCount * sizeof(uint8_t));
+    context->topHalo = malloc(context->cols * sizeof(uint8_t));
+    context->bottomHalo = malloc(context->cols * sizeof(uint8_t));
 }
 
 void initializeImages(ImageContext *context)
 {
     if (context->rank == 0)
     {
-        initializeImage2(context->rows, context->cols, (int (*)[context->cols])context->graySource);
+        initializeImage2(context->rows, context->cols, (uint8_t (*)[context->cols])context->graySource);
         initializeImageRGB(context->rows, context->cols, (RGB (*)[context->cols])context->RGBImage);
     }
 }
@@ -232,8 +220,8 @@ void scatterImages(ImageContext *context)
 {
     int localPixelCount = context->localRows * context->cols;
 
-    MPI_Scatter(context->RGBImage, 3 * localPixelCount, MPI_INT, context->localRGB, 3 * localPixelCount, MPI_INT, 0, MPI_COMM_WORLD);
-    MPI_Scatter(context->graySource, localPixelCount, MPI_INT, context->localGraySource, localPixelCount, MPI_INT, 0, MPI_COMM_WORLD);
+    MPI_Scatter(context->RGBImage, localPixelCount * (int)sizeof(RGB), MPI_BYTE, context->localRGB, localPixelCount * (int)sizeof(RGB), MPI_BYTE, 0, MPI_COMM_WORLD);
+    MPI_Scatter(context->graySource, localPixelCount, MPI_BYTE, context->localGraySource, localPixelCount, MPI_BYTE, 0, MPI_COMM_WORLD);
 }
 
 void processImages(ImageContext *context)
@@ -246,13 +234,13 @@ void processImages(ImageContext *context)
     start = MPI_Wtime();
 
     increaseBrightnesRGB(rows, cols, (RGB (*)[cols])context->localRGB, 50);
-    RGBtoGrey(rows, cols, (RGB (*)[cols])context->localRGB, (int (*)[cols])context->localGrayFromRGB);
-    increaseBrightnes(rows, cols, (int (*)[cols])context->localGrayFromRGB, 50);
-    blend(rows, cols, (int (*)[cols])context->localGraySource, (int (*)[cols])context->localGrayFromRGB, context->alpha);
-    increaseBrightnes(rows, cols, (int (*)[cols])context->localGraySource, 50);
+    RGBtoGrey(rows, cols, (RGB (*)[cols])context->localRGB, (uint8_t (*)[cols])context->localGrayFromRGB);
+    increaseBrightnes(rows, cols, (uint8_t (*)[cols])context->localGrayFromRGB, 50);
+    blend(rows, cols, (uint8_t (*)[cols])context->localGraySource, (uint8_t (*)[cols])context->localGrayFromRGB, context->alpha);
+    increaseBrightnes(rows, cols, (uint8_t (*)[cols])context->localGraySource, 50);
 
-    exchangeHalos(rows, cols, (int (*)[cols])context->localGraySource, context->topHalo, context->bottomHalo, context->rank, context->size);
-    blurLocal(rows, cols, (int (*)[cols])context->localGraySource, (int (*)[cols])context->localBlur, context->topHalo, context->bottomHalo);
+    exchangeHalos(rows, cols, (uint8_t (*)[cols])context->localGraySource, context->topHalo, context->bottomHalo, context->rank, context->size);
+    blurLocal(rows, cols, (uint8_t (*)[cols])context->localGraySource, (uint8_t (*)[cols])context->localBlur, context->topHalo, context->bottomHalo);
 
     end = MPI_Wtime();
     double localTime = end - start;
@@ -263,11 +251,11 @@ void gatherImages(ImageContext *context)
 {
     int localPixelCount = context->localRows * context->cols;
 
-    MPI_Gather(context->localRGB, 3 * localPixelCount, MPI_INT, context->RGBImage, 3 * localPixelCount, MPI_INT, 0, MPI_COMM_WORLD);
-    MPI_Gather(context->localGrayFromRGB, localPixelCount, MPI_INT, context->grayFromRGB, localPixelCount, MPI_INT, 0, MPI_COMM_WORLD);
-    MPI_Gather(context->localGraySource, localPixelCount, MPI_INT, context->graySource, localPixelCount, MPI_INT, 0, MPI_COMM_WORLD);
+    MPI_Gather(context->localRGB, localPixelCount * (int)sizeof(RGB), MPI_BYTE, context->RGBImage, localPixelCount * (int)sizeof(RGB), MPI_BYTE, 0, MPI_COMM_WORLD);
+    MPI_Gather(context->localGrayFromRGB, localPixelCount, MPI_BYTE, context->grayFromRGB, localPixelCount, MPI_BYTE, 0, MPI_COMM_WORLD);
+    MPI_Gather(context->localGraySource, localPixelCount, MPI_BYTE, context->graySource, localPixelCount, MPI_BYTE, 0, MPI_COMM_WORLD);
 
-    MPI_Gather(context->localBlur, localPixelCount, MPI_INT, context->blurImage, localPixelCount, MPI_INT, 0, MPI_COMM_WORLD);
+    MPI_Gather(context->localBlur, localPixelCount, MPI_BYTE, context->blurImage, localPixelCount, MPI_BYTE, 0, MPI_COMM_WORLD);
 }
 
 void saveImages(ImageContext *context)
@@ -279,14 +267,14 @@ void saveImages(ImageContext *context)
         snprintf(filename, sizeof(filename), "image_parallel_%dx%d_rgb_brightness.ppm", context->rows, context->cols);
         saveRGB(context->rows, context->cols, (RGB (*)[context->cols])context->RGBImage, filename);
         snprintf(filename, sizeof(filename), "image_parallel_%dx%d_grayscale_brightness.pgm", context->rows, context->cols);
-        saveGrayInt(context->rows, context->cols, (int (*)[context->cols])context->grayFromRGB, filename);
+        saveGrayU8(context->rows, context->cols, (uint8_t (*)[context->cols])context->grayFromRGB, filename);
         snprintf(filename, sizeof(filename), "image_parallel_%dx%d_blend_brightness.pgm", context->rows, context->cols);
-        saveGrayInt(context->rows, context->cols, (int (*)[context->cols])context->graySource, filename);
-        initializeImage2(context->rows, context->cols, (int (*)[context->cols])context->graySource);
+        saveGrayU8(context->rows, context->cols, (uint8_t (*)[context->cols])context->graySource, filename);
+        initializeImage2(context->rows, context->cols, (uint8_t (*)[context->cols])context->graySource);
         snprintf(filename, sizeof(filename), "image_parallel_%dx%d_second_grayscale.pgm", context->rows, context->cols);
-        saveGrayInt(context->rows, context->cols, (int (*)[context->cols])context->graySource, filename);
+        saveGrayU8(context->rows, context->cols, (uint8_t (*)[context->cols])context->graySource, filename);
         snprintf(filename, sizeof(filename), "image_parallel_%dx%d_blur.pgm", context->rows, context->cols);
-        saveGrayInt(context->rows, context->cols, (int (*)[context->cols])context->blurImage, filename);
+        saveGrayU8(context->rows, context->cols, (uint8_t (*)[context->cols])context->blurImage, filename);
     }
 }
 

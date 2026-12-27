@@ -1,5 +1,6 @@
 *.pgm
 *.ppm
+/images/
 image
 image_parallel
 image2
